@@ -16,6 +16,7 @@ module lcm_advance_mod
                                  lcm_refine_particle_velocities, &
                                  lcm_update_particle_positions
    use lcm_particle_source, only: lcm_apply_particle_sources
+   use lcm_output, only: lcm_write_global_3d_fields
 
    use lcm_sgs_mixing, only: lcm_apply_sgs_mixing,lcm_validate_lem_environment
    implicit none
@@ -51,6 +52,7 @@ contains
       call lcm_apply_particle_sources(time_step, current_lcm_step)
       if(config_state%switch_lem_micro)call lcm_apply_sgs_mixing(time_step)
       call apply_lcm_microphysics(time_step)
+      call output_lcm_fields()
    end subroutine run_lcm_advance_sequence
 
    subroutine initialize_lcm_step_counter()
@@ -101,6 +103,16 @@ contains
 
       call lcm_apply_diffusional_growth(time_step, current_lcm_step)
    end subroutine apply_lcm_microphysics
+
+   subroutine output_lcm_fields()
+      character(99) :: filename
+
+      if (current_lcm_step == 5) then
+         filename = 'lcm_3d_output_test.nc'
+         call lcm_write_global_3d_fields(filename, current_lcm_step)
+         stop 'reached the end'
+      endif
+   end subroutine output_lcm_fields
 
    subroutine exchange_lcm_particles()
       ! Migration preparation has already completed local moves and populated
