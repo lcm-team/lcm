@@ -6,6 +6,7 @@ program test_lcm_advance_particle_exchange_mpi
                       MPI_COMM_WORLD, MPI_INTEGER, MPI_INTEGER8, &
                       MPI_SUM, MPI_Comm, MPI_FINALIZE, MPI_INIT
    use lcm_host_interface, only: lcm_advance, host_fields, lcm_set_field, &
+                                 lcm_set_thermodynamic_history, &
                                  lcm_config_t, &
                                  lcm_grid_t, lcm_init_config, &
                                  lcm_init_grid, lcm_init_parallel, &
@@ -137,12 +138,13 @@ contains
       call lcm_set_field(host_fields%v, v)
       call lcm_set_field(host_fields%w, w)
       call lcm_set_field(host_fields%static_energy, static_energy)
-      call lcm_set_field(host_fields%temperature, temperature)
       call lcm_set_field(host_fields%qv, qv)
       call lcm_set_field(host_fields%pressure, reshape(pressure, [size(pressure),1,1]))
       call lcm_set_field(host_fields%density, reshape(density, [size(density),1,1]))
       mix_D=0;mix_L=1;mix_qt=qv;mix_hl=static_energy;mix_Ts=0;mix_qs=0
       call lcm_set_lem_environment(mix_D,mix_L,mix_qt,mix_hl,mix_Ts,mix_qs)
+      call lcm_set_thermodynamic_history(temperature, &
+         spread(spread(pressure, 1, ny_local), 1, nx_local), qv)
    end subroutine attach_host_fields
 
    subroutine assert_global_particle_conservation()

@@ -103,8 +103,6 @@ contains
       call require_supplied_field(allocated(host_fields%w%values), "w")
       call require_supplied_field(allocated(host_fields%static_energy%values), &
                                   "static_energy")
-      call require_supplied_field(allocated(host_fields%temperature%values), &
-                                  "temperature")
       call require_supplied_field(allocated(host_fields%qv%values), "qv")
       call require_supplied_field(allocated(host_fields%pressure%values), "pressure")
       call require_supplied_field(allocated(host_fields%density%values), "density")

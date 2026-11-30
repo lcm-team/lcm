@@ -202,9 +202,6 @@ module lcm_types
       type(lcm_var_t) :: static_energy = lcm_var_t( &
          var_name="static_energy", long_name="Dry static energy in temperature units", units="K", &
          dimensions=[character(len=8) :: "x", "y", "z"])
-      type(lcm_var_t) :: temperature = lcm_var_t( &
-         var_name="temperature", long_name="Air temperature", units="K", &
-         dimensions=[character(len=8) :: "x", "y", "z"])
       type(lcm_var_t) :: qv = lcm_var_t( &
          var_name="qv", long_name="Water vapor mixing ratio per unit dry-air mass", units="kg kg-1", &
          dimensions=[character(len=8) :: "x", "y", "z"])

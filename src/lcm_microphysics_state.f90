@@ -1,11 +1,11 @@
 !> Shared LCM microphysics state for physical-process history and diagnostics.
 !!
-!! Persistent thermodynamic history is working state used between process
+!! Transported thermodynamic history is supplied by the host before process
 !! calls. Raw process increments are diagnostic state with a separate reset
 !! lifecycle. Host atmospheric fields remain owned by lcm_host_fields.
 module lcm_microphysics_state
    use iso_fortran_env, only: real64
-   use lcm_host_fields, only: host_fields
+   use lcm_config_state, only: config_state
    use lcm_grid_state, only: grid_state
 
    implicit none
@@ -14,12 +14,9 @@ module lcm_microphysics_state
    public :: lcm_initialize_microphysics_state
    public :: lcm_set_thermodynamic_history
    public :: lcm_get_cell_mean_history
-   public :: lcm_save_cell_mean_history
    public :: lcm_reset_condensation_diagnostics
    public :: lcm_add_condensation_diagnostics
 
-   real(real64), allocatable :: previous_temperature(:,:,:)
-   real(real64), allocatable :: previous_pressure(:,:,:)
    real(real64), allocatable :: transported_temperature(:,:,:)
    real(real64), allocatable :: transported_pressure(:,:,:)
    real(real64), allocatable :: transported_qv(:,:,:)
@@ -57,77 +54,32 @@ contains
    subroutine lcm_initialize_microphysics_state()
       integer :: nx, ny, nz
 
-      if (allocated(previous_temperature) .or. allocated(condensation_mass)) then
+      if (allocated(condensation_mass)) then
          error stop 'LCM microphysics state has already been initialized'
       endif
 
       nx = grid_state%grid%nx_local
       ny = grid_state%grid%ny_local
       nz = grid_state%grid%nz
-      if (.not. allocated(transported_temperature)) then
-         allocate(previous_temperature(nx,ny,nz), previous_pressure(nx,ny,nz))
-         call initialize_cell_mean_history()
+      if (.not. config_state%switch_lem_micro .and. .not. allocated(transported_temperature)) then
+         error stop 'LCM non-LEM microphysics requires transported thermodynamic history'
       endif
       allocate(condensation_mass(nx,ny,nz), evaporation_mass(nx,ny,nz), &
                activation_weight(nx,ny,nz), deactivation_weight(nx,ny,nz))
    end subroutine lcm_initialize_microphysics_state
 
-   !> Seed cell-mean history from the host state at initialization.
-   subroutine initialize_cell_mean_history()
-      integer :: i, j, k
-
-      do k = 1, size(previous_temperature,3)
-         do j = 1, size(previous_temperature,2)
-            do i = 1, size(previous_temperature,1)
-               previous_temperature(i,j,k) = host_fields%temperature%values(i,j,k)
-               previous_pressure(i,j,k) = host_fields%pressure%values(k,1,1)
-            enddo
-         enddo
-      enddo
-   end subroutine initialize_cell_mean_history
-
-   !> Return the transported host history or the local standalone fallback.
+   !> Return the host-supplied transported previous state for non-LEM growth.
    subroutine lcm_get_cell_mean_history(i, j, k, temperature, pressure, qv)
       integer, intent(in) :: i, j, k
       real(real64), intent(out) :: temperature, pressure, qv
 
-      if (allocated(transported_temperature)) then
-         temperature = transported_temperature(i,j,k)
-         pressure = transported_pressure(i,j,k)
-         qv = transported_qv(i,j,k)
-         return
+      if (.not. allocated(transported_temperature)) then
+         error stop 'LCM non-LEM microphysics requires transported thermodynamic history'
       endif
-
-      if (.not. allocated(previous_temperature)) then
-         error stop 'LCM physical-process history has not been initialized'
-      endif
-      if (i < 1 .or. i > size(previous_temperature,1) .or. &
-          j < 1 .or. j > size(previous_temperature,2) .or. &
-          k < 1 .or. k > size(previous_temperature,3)) then
-         error stop 'LCM physical-process history index is outside the local grid'
-      endif
-      temperature = previous_temperature(i,j,k)
-      pressure = previous_pressure(i,j,k)
-      qv = host_fields%qv%values(i,j,k)
+      temperature = transported_temperature(i,j,k)
+      pressure = transported_pressure(i,j,k)
+      qv = transported_qv(i,j,k)
    end subroutine lcm_get_cell_mean_history
-
-   !> Save the current host thermodynamic state for the next process call.
-   subroutine lcm_save_cell_mean_history(i, j, k)
-      integer, intent(in) :: i, j, k
-
-      if (allocated(transported_temperature)) return
-      if (.not. allocated(previous_temperature)) then
-         error stop 'LCM physical-process history has not been initialized'
-      endif
-      if (i < 1 .or. i > size(previous_temperature,1) .or. &
-          j < 1 .or. j > size(previous_temperature,2) .or. &
-          k < 1 .or. k > size(previous_temperature,3)) then
-         error stop 'LCM physical-process history index is outside the local grid'
-      endif
-      previous_temperature(i,j,k) = host_fields%temperature%values(i,j,k)
-      previous_pressure(i,j,k) = host_fields%pressure%values(k,1,1)
-   end subroutine lcm_save_cell_mean_history
-
 
    subroutine lcm_reset_condensation_diagnostics()
       if (.not. allocated(condensation_mass)) then

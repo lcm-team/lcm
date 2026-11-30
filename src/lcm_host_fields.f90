@@ -23,7 +23,6 @@ contains
       host_fields%v%expected_shape = [nx,ny+1,nz]
       host_fields%w%expected_shape = [nx,ny,nz+1]
       host_fields%static_energy%expected_shape = [nx,ny,nz]
-      host_fields%temperature%expected_shape = [nx,ny,nz]
       host_fields%qv%expected_shape = [nx,ny,nz]
       host_fields%cloud_liquid%expected_shape = [nx,ny,nz]
       host_fields%dry_air_density%expected_shape = [nx,ny,nz]

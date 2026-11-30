@@ -20,7 +20,7 @@ module lcm_diffusional_growth
    use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
    use lcm_microphysics_state, only: lcm_get_cell_mean_history, &
-      lcm_save_cell_mean_history, lcm_reset_condensation_diagnostics, &
+      lcm_reset_condensation_diagnostics, &
       lcm_add_condensation_diagnostics
    use lcm_particle_state, only: cell_particles, &
                                  particle_aerosol_radius, particle_bfactor, &
@@ -81,10 +81,7 @@ contains
       real(real64) :: alpha_factor
 
       count = cell_particles(i,j,k)%count
-      if (count == 0) then
-         call lcm_save_cell_mean_history(i, j, k)
-         return
-      endif
+      if (count == 0) return
 
       temperature = cell_tabs_lcm(i, j, k)
       pressure = host_fields%pressure%values(k,1,1)
@@ -127,7 +124,6 @@ contains
             thermal_conductivity, vapor_diffusivity)
       endif
 
-      call lcm_save_cell_mean_history(i, j, k)
    end subroutine micro_condensation_cell
 
    !> Apply cell-mean supersaturation depletion and growth for non-LEM mode.

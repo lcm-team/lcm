@@ -177,7 +177,7 @@ first-slice mapping from SAM-LCM `micro_place_particle` and
 | `var(iM)` | `mass_water` | Set by the five-iteration equilibrium liquid initialization after aerosol mass is known. |
 | `var(iN)` | `mass_aero` | Set by the aerosol distribution initializer. |
 | `var(iWsedi)` | `w_sedi` | Set explicitly to zero, matching `micro_place_particle`. |
-| `var(iT)` | `temperature` | Read from the LCM-owned temperature copy at `(i,j,k)`. |
+| `var(iT)` | `temperature` | Initialized from dry static energy and the local equilibrium adjustment. |
 | `var(iq)` | `qv` | Read from the LCM-owned water-vapor copy at `(i,j,k)`. |
 | `ivar(iLEM)` | `cell_particle_index` | Set to the cell-local particle number `n`, matching the old within-cell tag. |
 | `ivar(iilst:iklst)` | `last_i`, `last_j`, `last_k` | Set from the grid cell indices. |

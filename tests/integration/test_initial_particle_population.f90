@@ -1,6 +1,6 @@
 program test_initial_particle_population
    use iso_fortran_env, only: int64, real64
-   use lcm_host_interface, only: host_fields, lcm_set_field, lcm_config_t, lcm_grid_t, &
+   use lcm_host_interface, only: host_fields, lcm_set_field, lcm_set_thermodynamic_history, lcm_config_t, lcm_grid_t, &
                                  lcm_init_config, lcm_init_grid,             &
                                  lcm_initialize, lcm_set_config, lcm_set_grid
    use lcm_initialization_state, only: lcm_initial_particle_count_global, &
@@ -67,10 +67,11 @@ program test_initial_particle_population
    call lcm_set_field(host_fields%v, v)
    call lcm_set_field(host_fields%w, w)
    call lcm_set_field(host_fields%static_energy, static_energy)
-   call lcm_set_field(host_fields%temperature, temperature)
    call lcm_set_field(host_fields%qv, qv)
    call lcm_set_field(host_fields%pressure, reshape(pressure, [size(pressure),1,1]))
    call lcm_set_field(host_fields%density, reshape(density, [size(density),1,1]))
+      call lcm_set_thermodynamic_history(temperature, &
+         spread(spread(pressure, 1, ny_local), 1, nx_local), qv)
    call lcm_initialize()
 
    call assert_true(lcm_initial_particle_count_local == expected_count, &

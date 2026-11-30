@@ -8,12 +8,14 @@ The simplest host call order is:
 ```fortran
 call lcm_set_config(...)
 call lcm_set_grid(...)
-call lcm_set_field(host_fields%temperature, temperature)
+call lcm_set_field(host_fields%static_energy, static_energy)
 ! Supply each remaining input through its own lcm_set_field call.
+call lcm_set_thermodynamic_history(previous_temperature, previous_pressure, previous_qv)
 call lcm_initialize()
 ! Before every advance, copy the current host fields again.
-call lcm_set_field(host_fields%temperature, temperature)
+call lcm_set_field(host_fields%static_energy, static_energy)
 ! Supply each remaining input through its own lcm_set_field call.
+call lcm_set_thermodynamic_history(advected_temperature, advected_pressure, advected_qv)
 call lcm_advance(dt)
 ```
 
@@ -27,20 +29,25 @@ call lcm_set_grid(...)
 call lcm_configure_runtime()
 
 ! later, after the host has computed/provided atmospheric fields
-call lcm_set_field(host_fields%temperature, temperature)
+call lcm_set_field(host_fields%static_energy, static_energy)
 ! Supply each remaining input through its own lcm_set_field call.
+call lcm_set_thermodynamic_history(previous_temperature, previous_pressure, previous_qv)
 call lcm_initialize()
 ! Before every advance, copy the current host fields again.
-call lcm_set_field(host_fields%temperature, temperature)
+call lcm_set_field(host_fields%static_energy, static_energy)
 ! Supply each remaining input through its own lcm_set_field call.
+call lcm_set_thermodynamic_history(advected_temperature, advected_pressure, advected_qv)
 call lcm_advance(dt)
 ```
 
 The `lcm_set_field(variable, values)` call copies one field at a time; LCM does not retain
 host pointers. Host arrays need no `TARGET` attribute and may be temporary or
 noncontiguous sections. Updating one field leaves all other fields unchanged.
-If used, call `lcm_set_thermodynamic_history` with the transported history and
-`lcm_set_lem_environment` with the current SGS inputs before each advance too.
+Non-LEM growth requires `lcm_set_thermodynamic_history` before initialization and
+each advance, with the transported previous temperature (K), pressure (Pa), and
+vapor mixing ratio. There is no local-history fallback. Current temperature is
+derived from dry static energy, so it is not a separate atmospheric input.
+For LEM, supply `lcm_set_lem_environment` with the current SGS inputs.
 These setters replace the former `lcm_attach_*` APIs; existing host adapters
 must replace attachment at initialization and explicitly send updates each step.
 Units, velocity staggering and physical local-domain shapes are unchanged.
@@ -67,8 +74,8 @@ The `lcm_var_t` structure stores `values`, `var_name`, `long_name`, `units`,
 `dimensions` and `expected_shape`. `lcm_host_fields_t` groups these variables. For example:
 
 ```fortran
-host_fields%temperature%values
-host_fields%temperature%units
+host_fields%static_energy%values
+host_fields%static_energy%units
 host_fields%pressure%values(:,1,1)
 host_fields%pressure%dimensions ! ["z", "", ""] (padded character strings)
 ```
