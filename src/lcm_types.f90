@@ -7,8 +7,8 @@ module lcm_types
 
    public :: lcm_grid_t
    public :: lcm_config_t
-   public :: lcm_variable_t
-   public :: lcm_fields_t
+   public :: lcm_var_t
+   public :: lcm_host_fields_t
    public :: lcm_particle_t
    public :: liquid_no_in
    public :: liquid_with_in
@@ -177,7 +177,7 @@ module lcm_types
    end type lcm_config_t
 
    !> Owned values with their physical output description.
-   type :: lcm_variable_t
+   type :: lcm_var_t
       real(real64), allocatable :: values(:,:,:)
       character(len=64) :: var_name = ''
       character(len=120) :: long_name = ''
@@ -185,42 +185,42 @@ module lcm_types
       character(len=8) :: dimensions(3) = ''
       ! An unconfigured shape cannot match any actual array shape.
       integer :: expected_shape(3) = -1
-   end type lcm_variable_t
+   end type lcm_var_t
 
    !> Atmospheric inputs. Metadata is initialized once, independently of values.
    !! Empty dimension names identify unused singleton storage axes.
-   type :: lcm_fields_t
-      type(lcm_variable_t) :: u = lcm_variable_t( &
+   type :: lcm_host_fields_t
+      type(lcm_var_t) :: u = lcm_var_t( &
          var_name="u", long_name="Air velocity in x direction", units="m s-1", &
          dimensions=[character(len=8) :: "x_face", "y", "z"])
-      type(lcm_variable_t) :: v = lcm_variable_t( &
+      type(lcm_var_t) :: v = lcm_var_t( &
          var_name="v", long_name="Air velocity in y direction", units="m s-1", &
          dimensions=[character(len=8) :: "x", "y_face", "z"])
-      type(lcm_variable_t) :: w = lcm_variable_t( &
+      type(lcm_var_t) :: w = lcm_var_t( &
          var_name="w", long_name="Air velocity in z direction", units="m s-1", &
          dimensions=[character(len=8) :: "x", "y", "z_face"])
-      type(lcm_variable_t) :: static_energy = lcm_variable_t( &
+      type(lcm_var_t) :: static_energy = lcm_var_t( &
          var_name="static_energy", long_name="Dry static energy in temperature units", units="K", &
          dimensions=[character(len=8) :: "x", "y", "z"])
-      type(lcm_variable_t) :: temperature = lcm_variable_t( &
+      type(lcm_var_t) :: temperature = lcm_var_t( &
          var_name="temperature", long_name="Air temperature", units="K", &
          dimensions=[character(len=8) :: "x", "y", "z"])
-      type(lcm_variable_t) :: qv = lcm_variable_t( &
+      type(lcm_var_t) :: qv = lcm_var_t( &
          var_name="qv", long_name="Water vapor mixing ratio per unit dry-air mass", units="kg kg-1", &
          dimensions=[character(len=8) :: "x", "y", "z"])
-      type(lcm_variable_t) :: cloud_liquid = lcm_variable_t( &
+      type(lcm_var_t) :: cloud_liquid = lcm_var_t( &
          var_name="cloud_liquid", long_name="Cloud liquid water", units="kg kg-1", &
          dimensions=[character(len=8) :: "x", "y", "z"])
-      type(lcm_variable_t) :: pressure = lcm_variable_t( &
+      type(lcm_var_t) :: pressure = lcm_var_t( &
          var_name="pressure", long_name="Air pressure", units="Pa", &
          dimensions=[character(len=8) :: "z", "", ""])
-      type(lcm_variable_t) :: density = lcm_variable_t( &
+      type(lcm_var_t) :: density = lcm_var_t( &
          var_name="density", long_name="Air density", units="kg m-3", &
          dimensions=[character(len=8) :: "z", "", ""])
-      type(lcm_variable_t) :: dry_air_density = lcm_variable_t( &
+      type(lcm_var_t) :: dry_air_density = lcm_var_t( &
          var_name="dry_air_density", long_name="Dry-air density", units="kg m-3", &
          dimensions=[character(len=8) :: "x", "y", "z"])
-   end type lcm_fields_t
+   end type lcm_host_fields_t
 
    type :: lcm_particle_t
       ! SAM-LCM ivar(iA), ivar(iID), and ivar(iTYPE).

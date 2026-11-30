@@ -2,10 +2,10 @@
 !!
 !! Persistent thermodynamic history is working state used between process
 !! calls. Raw process increments are diagnostic state with a separate reset
-!! lifecycle. Host atmospheric fields remain owned by lcm_field_state.
+!! lifecycle. Host atmospheric fields remain owned by lcm_host_fields.
 module lcm_microphysics_state
    use iso_fortran_env, only: real64
-   use lcm_field_state, only: field_state
+   use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
 
    implicit none
@@ -79,8 +79,8 @@ contains
       do k = 1, size(previous_temperature,3)
          do j = 1, size(previous_temperature,2)
             do i = 1, size(previous_temperature,1)
-               previous_temperature(i,j,k) = field_state%temperature%values(i,j,k)
-               previous_pressure(i,j,k) = field_state%pressure%values(k,1,1)
+               previous_temperature(i,j,k) = host_fields%temperature%values(i,j,k)
+               previous_pressure(i,j,k) = host_fields%pressure%values(k,1,1)
             enddo
          enddo
       enddo
@@ -108,7 +108,7 @@ contains
       endif
       temperature = previous_temperature(i,j,k)
       pressure = previous_pressure(i,j,k)
-      qv = field_state%qv%values(i,j,k)
+      qv = host_fields%qv%values(i,j,k)
    end subroutine lcm_get_cell_mean_history
 
    !> Save the current host thermodynamic state for the next process call.
@@ -124,8 +124,8 @@ contains
           k < 1 .or. k > size(previous_temperature,3)) then
          error stop 'LCM physical-process history index is outside the local grid'
       endif
-      previous_temperature(i,j,k) = field_state%temperature%values(i,j,k)
-      previous_pressure(i,j,k) = field_state%pressure%values(k,1,1)
+      previous_temperature(i,j,k) = host_fields%temperature%values(i,j,k)
+      previous_pressure(i,j,k) = host_fields%pressure%values(k,1,1)
    end subroutine lcm_save_cell_mean_history
 
 

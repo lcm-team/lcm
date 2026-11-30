@@ -48,7 +48,7 @@ set(LCM_CORE_SOURCES
   "${LCM_SOURCE_DIR}/lcm_particle_exchange_buffers.f90"
   "${LCM_SOURCE_DIR}/lcm_particle_count_exchange.f90"
   "${LCM_SOURCE_DIR}/lcm_particle_mpi_transport.f90"
-  "${LCM_SOURCE_DIR}/lcm_field_state.f90"
+  "${LCM_SOURCE_DIR}/lcm_host_fields.f90"
   "${LCM_SOURCE_DIR}/lcm_microphysics_state.f90"
   "${LCM_SOURCE_DIR}/lcm_random.f90"
   "${LCM_SOURCE_DIR}/lcm_particle_location.f90"

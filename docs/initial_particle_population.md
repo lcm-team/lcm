@@ -253,7 +253,7 @@ initialization path close to SAM-LCM `micro_init_particles(i,j,k)`.
 | `particle(n)%var(in_startind+1:in_startind+4)` | `cell_particles(i,j,k)%particles(n)%in_surface_area` |
 | `particle(n)%var(iTFZ)` | `cell_particles(i,j,k)%particles(n)%freezing_temperature` |
 | `dV(k)` | `grid_state%dV(k)` |
-| `rho_air(k)` | `field_state%density%values(k,1,1)` |
+| `rho_air(k)` | `host_fields%density%values(k,1,1)` |
 | aerosol namelist state | fields of `config_state` |
 
 ### Ported Liquid-Only Branches
@@ -416,8 +416,8 @@ the generic `var(:)` and `ivar(:)` indexing.
 | Liquid water mass | `lcm_particle_t%mass_water` | Required for `var(iM)`. |
 | Aerosol mass | `lcm_particle_t%mass_aero` | Required for `var(iN)`. |
 | Sedimentation velocity | `lcm_particle_t%w_sedi` | Required for the first baseline and initialized to zero, matching `micro_place_particle`. |
-| Particle temperature | `lcm_particle_t%temperature` | Required for the first baseline. It should come from host fields copied through `lcm_field_state`. |
-| Particle vapor mixing ratio | `lcm_particle_t%qv` | Required for the first baseline. It should come from host fields copied through `lcm_field_state`. |
+| Particle temperature | `lcm_particle_t%temperature` | Required for the first baseline. It should come from host fields copied through `lcm_host_fields`. |
+| Particle vapor mixing ratio | `lcm_particle_t%qv` | Required for the first baseline. It should come from host fields copied through `lcm_host_fields`. |
 | Absolute supersaturation / excess vapor | `eta` | Required for `var(ieta)`. |
 | Ice axis fields | `axis_a`, `axis_c` | Keep existing fields. They are not required for a liquid-only first baseline. |
 | Particle density | `density` | Keep existing field. It is not required for the first placement/count baseline. |

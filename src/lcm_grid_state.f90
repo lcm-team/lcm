@@ -2,7 +2,7 @@
 module lcm_grid_state
    use iso_fortran_env, only: real64
    use lcm_types, only: lcm_grid_t
-   use lcm_field_state, only: lcm_configure_field_shapes
+   use lcm_host_fields, only: lcm_configure_field_shapes
 
    implicit none
 
