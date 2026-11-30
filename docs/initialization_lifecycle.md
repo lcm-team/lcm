@@ -8,11 +8,11 @@ The simplest host call order is:
 ```fortran
 call lcm_set_config(...)
 call lcm_set_grid(...)
-call lcm_set_field("temperature", temperature)
+call lcm_set_field(field_state%temperature, temperature)
 ! Supply each remaining input through its own lcm_set_field call.
 call lcm_initialize()
 ! Before every advance, copy the current host fields again.
-call lcm_set_field("temperature", temperature)
+call lcm_set_field(field_state%temperature, temperature)
 ! Supply each remaining input through its own lcm_set_field call.
 call lcm_advance(dt)
 ```
@@ -27,16 +27,16 @@ call lcm_set_grid(...)
 call lcm_configure_runtime()
 
 ! later, after the host has computed/provided atmospheric fields
-call lcm_set_field("temperature", temperature)
+call lcm_set_field(field_state%temperature, temperature)
 ! Supply each remaining input through its own lcm_set_field call.
 call lcm_initialize()
 ! Before every advance, copy the current host fields again.
-call lcm_set_field("temperature", temperature)
+call lcm_set_field(field_state%temperature, temperature)
 ! Supply each remaining input through its own lcm_set_field call.
 call lcm_advance(dt)
 ```
 
-The `lcm_set_field(name, values)` call copies one field at a time; LCM does not retain
+The `lcm_set_field(variable, values)` call copies one field at a time; LCM does not retain
 host pointers. Host arrays need no `TARGET` attribute and may be temporary or
 noncontiguous sections. Updating one field leaves all other fields unchanged.
 If used, call `lcm_set_thermodynamic_history` with the transported history and
@@ -55,7 +55,7 @@ The public setter accepts only 3D arrays. The host explicitly reshapes any
 
 ```fortran
 ! Host pressure has shape (nz).
-call lcm_set_field("pressure", reshape(pressure, [nz,1,1]))
+call lcm_set_field(field_state%pressure, reshape(pressure, [nz,1,1]))
 ```
 
 A zero-sized second or third dimension would contain no values and is rejected.
@@ -74,11 +74,19 @@ field_state%pressure%dimensions ! ["z", "", ""] (padded character strings)
 ```
 
 Metadata is initialized with the container; `lcm_set_field` copies only the values.
+Hosts import `field_state` and `lcm_set_field` from `lcm_host_interface` and pass
+members directly, for example `call lcm_set_field(field_state%u, host_u)`.
+There is no field-name lookup or case selection. The container is writable so
+these members can be passed as destinations; hosts should use the setter to
+preserve shape checks and keep metadata unchanged. Values are independently
+allocated copies, not aliases of host memory. Expected shapes are derived from
+`dimensions` and the configured grid. An initialized array cannot be resized by
+an update.
 An unallocated `values` array means the input has not been supplied. There is no
 separate datatype or readiness flag. Writers take dimension names from the
 nonempty entries of `dimensions` and lengths from the matching axes of `values`.
 Velocity face-coordinate names are `x_face`, `y_face` and `z_face`; volume fields
-use `x`, `y`, `z`. A future horizontal surface variable can use `x`, `y`, an empty
+use `x`, `y`, `z`. A horizontal surface variable can use `x`, `y`, an empty
 third name, and `(nx,ny,1)` storage, using the same `lcm_variable_t`.
 This change does not modify output files or implement the writer from PR #88.
 

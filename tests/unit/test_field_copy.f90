@@ -1,12 +1,15 @@
 program test_field_copy
    use iso_fortran_env, only: real64
-   use lcm_field_state, only: field_state, lcm_set_field
+   use lcm_host_interface, only: field_state, lcm_set_field
    use lcm_grid_state, only: lcm_set_grid
-   use lcm_types, only: lcm_grid_t, lcm_init_grid
+   use lcm_types, only: lcm_grid_t, lcm_init_grid, lcm_variable_t
 
    implicit none
 
    type(lcm_grid_t) :: grid
+   type(lcm_variable_t) :: surface = lcm_variable_t( &
+      var_name="example_surface", long_name="Example horizontal surface field", units="K", &
+      dimensions=[character(len=8) :: "x", "y", ""])
    real(real64) :: u_face(3,2,2)
    real(real64) :: v_face(2,3,2)
    real(real64) :: w_face(2,2,3)
@@ -41,11 +44,11 @@ program test_field_copy
    qv = 0.008_real64
 
    ! Each field keeps the shape required by the particle velocity interpolator.
-   call lcm_set_field("u", u_face)
-   call lcm_set_field("v", v_face)
-   call lcm_set_field("w", w_face)
-   call lcm_set_field("qv", qv)
-   call lcm_set_field("temperature", temperature)
+   call lcm_set_field(field_state%u, u_face)
+   call lcm_set_field(field_state%v, v_face)
+   call lcm_set_field(field_state%w, w_face)
+   call lcm_set_field(field_state%qv, qv)
+   call lcm_set_field(field_state%temperature, temperature)
 
    call assert_true(allocated(field_state%u%values), "u supplied")
    call assert_true(allocated(field_state%v%values), "v supplied")
@@ -65,13 +68,13 @@ program test_field_copy
    dry_density = 1.0_real64
    static_energy = 300.0_real64
    liquid = 0.001_real64
-   call lcm_set_field("pressure", reshape(pressure, [size(pressure),1,1]))
-   call lcm_set_field("density", reshape(density, [size(density),1,1]))
+   call lcm_set_field(field_state%pressure, reshape(pressure, [size(pressure),1,1]))
+   call lcm_set_field(field_state%density, reshape(density, [size(density),1,1]))
    call assert_true(all(shape(field_state%pressure%values) == [2,1,1]), "pressure profile storage")
    call assert_true(all(shape(field_state%density%values) == [2,1,1]), "density profile storage")
-   call lcm_set_field("dry_air_density", dry_density)
-   call lcm_set_field("static_energy", static_energy)
-   call lcm_set_field("cloud_liquid", liquid)
+   call lcm_set_field(field_state%dry_air_density, dry_density)
+   call lcm_set_field(field_state%static_energy, static_energy)
+   call lcm_set_field(field_state%cloud_liquid, liquid)
 
    ! Changes to host memory are invisible until another explicit copy.
    u_face = -1.0_real64
@@ -95,12 +98,12 @@ program test_field_copy
    call assert_true(all(field_state%static_energy%values == 300.0_real64), "static energy independent of host")
    call assert_true(all(field_state%cloud_liquid%values == 0.001_real64), "liquid independent of host")
 
-   call lcm_set_field("u", u_face)
-   call lcm_set_field("v", v_face)
-   call lcm_set_field("w", w_face)
-   call lcm_set_field("qv", qv)
-   call lcm_set_field("pressure", reshape(pressure, [size(pressure),1,1]))
-   call lcm_set_field("density", reshape(density, [size(density),1,1]))
+   call lcm_set_field(field_state%u, u_face)
+   call lcm_set_field(field_state%v, v_face)
+   call lcm_set_field(field_state%w, w_face)
+   call lcm_set_field(field_state%qv, qv)
+   call lcm_set_field(field_state%pressure, reshape(pressure, [size(pressure),1,1]))
+   call lcm_set_field(field_state%density, reshape(density, [size(density),1,1]))
    call assert_true(all(field_state%u%values == -1.0_real64), "u explicitly updated")
    call assert_true(all(field_state%v%values == -2.0_real64), "v explicitly updated")
    call assert_true(all(field_state%w%values == -3.0_real64), "w explicitly updated")
@@ -112,23 +115,23 @@ program test_field_copy
    ! The host can release its arrays and pass noncontiguous sections or expressions.
    allocate(temporary_temperature(2,2,2))
    temporary_temperature = 281.0_real64
-   call lcm_set_field("temperature", temporary_temperature)
+   call lcm_set_field(field_state%temperature, temporary_temperature)
    deallocate(temporary_temperature)
    call assert_true(all(field_state%temperature%values == 281.0_real64), "input lifetime independent")
    strided_temperature = 282.0_real64
-   call lcm_set_field("temperature", strided_temperature(1:4:2,:,:))
+   call lcm_set_field(field_state%temperature, strided_temperature(1:4:2,:,:))
    strided_temperature = 0.0_real64
    call assert_true(all(field_state%temperature%values == 282.0_real64), "noncontiguous input copied")
-   call lcm_set_field("temperature", field_state%temperature%values + 1.0_real64)
+   call lcm_set_field(field_state%temperature, field_state%temperature%values + 1.0_real64)
    call assert_true(all(field_state%temperature%values == 283.0_real64), "temporary expression copied")
 
    ! Hosts explicitly pack profiles into the same rank-3 storage convention.
    pressure = [91000.0_real64, 90000.0_real64]
-   call lcm_set_field("pressure", reshape(pressure, [2,1,1]))
+   call lcm_set_field(field_state%pressure, reshape(pressure, [2,1,1]))
    pressure = 0.0_real64
    call assert_true(all(field_state%pressure%values(:,1,1) == [91000.0_real64, 90000.0_real64]), &
                     "packed profile independent of host")
-   call lcm_set_field("pressure", reshape(pressure, [size(pressure),1,1]))
+   call lcm_set_field(field_state%pressure, reshape(pressure, [size(pressure),1,1]))
    call assert_true(all(field_state%pressure%values == 0.0_real64), "reshaped profile updates same storage")
 
    call assert_true(field_state%temperature%units == "K", "updates preserve units")
@@ -137,6 +140,12 @@ program test_field_copy
                     "updates preserve physical dimensions")
    call assert_true(count(len_trim(field_state%pressure%dimensions) > 0) == 1, &
                     "writer sees one physical profile dimension")
+
+   ! Selection is by object, not var_name; the same routine supports a surface field.
+   call lcm_set_field(surface, temperature(:,:,1:1))
+   call assert_true(all(shape(surface%values) == [2,2,1]), "surface shape from metadata")
+   call assert_true(all(surface%values == temperature(:,:,1:1)), "arbitrary variable copied")
+   call assert_true(surface%var_name == "example_surface", "copy preserves arbitrary name")
 
 contains
 
