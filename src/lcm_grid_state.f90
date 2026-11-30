@@ -87,6 +87,10 @@ contains
          error stop "LCM grid has already been initialized"
       endif
 
+      if (any([host_grid%nx_local, host_grid%ny_local, host_grid%nz] <= 0)) then
+         error stop "LCM grid dimensions must be positive"
+      endif
+
       grid_state%grid = host_grid
       grid_state%is_set = .true.
 

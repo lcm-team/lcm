@@ -35,7 +35,7 @@ program test_field_copy
                     "v staggering")
    call assert_true(all(field_state%w%dimensions == [character(len=8) :: "x","y","z_face"]), &
                     "w staggering")
-   call assert_true(all(field_state%temperature%expected_shape == 0), "field initially unconfigured")
+   call assert_true(all(field_state%temperature%expected_shape == -1), "field initially unconfigured")
    call configure_grid()
    call assert_true(all(field_state%u%expected_shape == [3,2,2]), "configured u staggering")
    call assert_true(all(field_state%v%expected_shape == [2,3,2]), "configured v staggering")

@@ -19,7 +19,6 @@ contains
    subroutine lcm_configure_field_shapes(nx, ny, nz)
       integer, intent(in) :: nx, ny, nz
 
-      if (any([nx,ny,nz] <= 0)) error stop "LCM field sizes must be positive"
       field_state%u%expected_shape = [nx+1,ny,nz]
       field_state%v%expected_shape = [nx,ny+1,nz]
       field_state%w%expected_shape = [nx,ny,nz+1]
@@ -39,19 +38,10 @@ contains
       type(lcm_variable_t), intent(inout) :: variable
       real(real64), intent(in) :: field(:,:,:)
 
-      if (any(variable%expected_shape <= 0)) then
-         error stop "LCM field shape is not configured: " // trim(variable%var_name)
-      endif
       if (any(shape(field) /= variable%expected_shape)) then
          error stop "LCM " // trim(variable%var_name) // " field shape does not match its configured size"
       endif
-      if (allocated(variable%values)) then
-         if (any(shape(variable%values) /= shape(field))) then
-            error stop "LCM cannot resize an initialized field: " // trim(variable%var_name)
-         endif
-      else
-         allocate(variable%values, mold=field)
-      endif
+      if (.not. allocated(variable%values)) allocate(variable%values, mold=field)
       variable%values(:,:,:) = field
    end subroutine lcm_set_field
 

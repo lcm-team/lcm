@@ -85,9 +85,9 @@ allocated copies, not aliases of host memory.
 `lcm_set_grid` configures each atmospheric variable's `expected_shape` once,
 including face staggering and `(nz,1,1)` profiles. It does not allocate values,
 so optional inputs remain absent until supplied. Each setter call only checks
-that the expected shape is configured, checks the input shape, and allocates
-on its first copy. Later updates cannot resize the array. The setter does not
-interpret dimension names; they are descriptive output metadata.
+the input shape against `expected_shape`, and allocates on its first copy.
+Unconfigured sizes default to `-1`, so the same comparison rejects them too.
+Later updates cannot resize the array. The setter does not interpret dimension names; they are descriptive output metadata.
 
 For an additional variable outside the atmospheric container, define its
 expected shape during setup, then use the same setter:
@@ -97,7 +97,8 @@ surface%expected_shape = [nx,ny,1]
 call lcm_set_field(surface, host_surface)
 ```
 
-Do not change `expected_shape` during field updates.
+Do not change `expected_shape` during field updates or reallocate `values`
+directly; the setter manages its storage.
 An unallocated `values` array means the input has not been supplied. There is no
 separate datatype or readiness flag. Writers take dimension names from the
 nonempty entries of `dimensions` and lengths from the matching axes of `values`.
