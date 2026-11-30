@@ -2,6 +2,7 @@
 module lcm_grid_state
    use iso_fortran_env, only: real64
    use lcm_types, only: lcm_grid_t
+   use lcm_field_state, only: lcm_configure_field_shapes
 
    implicit none
 
@@ -90,6 +91,7 @@ contains
       grid_state%is_set = .true.
 
       call initialize_geometry()
+      call lcm_configure_field_shapes(host_grid%nx_local, host_grid%ny_local, host_grid%nz)
    end subroutine lcm_set_grid
 
    !> Return the inclusive global-cell bounds of this rank's LCM storage.

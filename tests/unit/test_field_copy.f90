@@ -35,7 +35,14 @@ program test_field_copy
                     "v staggering")
    call assert_true(all(field_state%w%dimensions == [character(len=8) :: "x","y","z_face"]), &
                     "w staggering")
+   call assert_true(all(field_state%temperature%expected_shape == 0), "field initially unconfigured")
    call configure_grid()
+   call assert_true(all(field_state%u%expected_shape == [3,2,2]), "configured u staggering")
+   call assert_true(all(field_state%v%expected_shape == [2,3,2]), "configured v staggering")
+   call assert_true(all(field_state%w%expected_shape == [2,2,3]), "configured w staggering")
+   call assert_true(all(field_state%temperature%expected_shape == [2,2,2]), "configured volume size")
+   call assert_true(all(field_state%pressure%expected_shape == [2,1,1]), "configured profile size")
+   call assert_true(.not. allocated(field_state%dry_air_density%values), "setup leaves optional input absent")
 
    u_face = 1.0_real64
    v_face = 2.0_real64
@@ -134,6 +141,7 @@ program test_field_copy
    call lcm_set_field(field_state%pressure, reshape(pressure, [size(pressure),1,1]))
    call assert_true(all(field_state%pressure%values == 0.0_real64), "reshaped profile updates same storage")
 
+   call assert_true(all(field_state%temperature%expected_shape == [2,2,2]), "updates preserve configured shape")
    call assert_true(field_state%temperature%units == "K", "updates preserve units")
    call assert_true(field_state%temperature%long_name == "Air temperature", "updates preserve description")
    call assert_true(all(field_state%pressure%dimensions == [character(len=8) :: "z","",""]), &
@@ -142,8 +150,9 @@ program test_field_copy
                     "writer sees one physical profile dimension")
 
    ! Selection is by object, not var_name; the same routine supports a surface field.
+   surface%expected_shape = [2,2,1]
    call lcm_set_field(surface, temperature(:,:,1:1))
-   call assert_true(all(shape(surface%values) == [2,2,1]), "surface shape from metadata")
+   call assert_true(all(shape(surface%values) == [2,2,1]), "configured surface shape")
    call assert_true(all(surface%values == temperature(:,:,1:1)), "arbitrary variable copied")
    call assert_true(surface%var_name == "example_surface", "copy preserves arbitrary name")
 

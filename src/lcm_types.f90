@@ -183,6 +183,7 @@ module lcm_types
       character(len=120) :: long_name = ''
       character(len=32) :: units = ''
       character(len=8) :: dimensions(3) = ''
+      integer :: expected_shape(3) = 0
    end type lcm_variable_t
 
    !> Atmospheric inputs. Metadata is initialized once, independently of values.

@@ -63,8 +63,8 @@ Output dimensions must describe the physical field, rather than its storage
 rank: pressure and density remain vertical profiles, with only `z` (and `time`
 when recorded over time). A writer should use `variable%values(:,1,1)` for that profile;
 it must not interpret the singleton storage axes as horizontal coordinates.
-The `lcm_variable_t` structure stores `values`, `var_name`, `long_name`, `units`
-and `dimensions`. `lcm_fields_t` groups these variables. For example:
+The `lcm_variable_t` structure stores `values`, `var_name`, `long_name`, `units`,
+`dimensions` and `expected_shape`. `lcm_fields_t` groups these variables. For example:
 
 ```fortran
 field_state%temperature%values
@@ -73,15 +73,31 @@ field_state%pressure%values(:,1,1)
 field_state%pressure%dimensions ! ["z", "", ""] (padded character strings)
 ```
 
-Metadata is initialized with the container; `lcm_set_field` copies only the values.
+Descriptive metadata is initialized with the container; grid setup supplies the
+expected sizes. `lcm_set_field` copies only the values.
 Hosts import `field_state` and `lcm_set_field` from `lcm_host_interface` and pass
 members directly, for example `call lcm_set_field(field_state%u, host_u)`.
 There is no field-name lookup or case selection. The container is writable so
 these members can be passed as destinations; hosts should use the setter to
 preserve shape checks and keep metadata unchanged. Values are independently
-allocated copies, not aliases of host memory. Expected shapes are derived from
-`dimensions` and the configured grid. An initialized array cannot be resized by
-an update.
+allocated copies, not aliases of host memory.
+
+`lcm_set_grid` configures each atmospheric variable's `expected_shape` once,
+including face staggering and `(nz,1,1)` profiles. It does not allocate values,
+so optional inputs remain absent until supplied. Each setter call only checks
+that the expected shape is configured, checks the input shape, and allocates
+on its first copy. Later updates cannot resize the array. The setter does not
+interpret dimension names; they are descriptive output metadata.
+
+For an additional variable outside the atmospheric container, define its
+expected shape during setup, then use the same setter:
+
+```fortran
+surface%expected_shape = [nx,ny,1]
+call lcm_set_field(surface, host_surface)
+```
+
+Do not change `expected_shape` during field updates.
 An unallocated `values` array means the input has not been supplied. There is no
 separate datatype or readiness flag. Writers take dimension names from the
 nonempty entries of `dimensions` and lengths from the matching axes of `values`.
