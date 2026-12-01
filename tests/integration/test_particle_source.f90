@@ -163,8 +163,8 @@ contains
       call lcm_set_field(host_fields%w, w)
       call lcm_set_field(host_fields%static_energy, static_energy)
       call lcm_set_field(host_fields%qv, qv)
-      call lcm_set_field(host_fields%pressure, reshape(pressure, [size(pressure),1,1]))
-      call lcm_set_field(host_fields%density, reshape(density, [size(density),1,1]))
+      call lcm_set_field(host_fields%pressure, reshape(pressure, [1,1,size(pressure)]))
+      call lcm_set_field(host_fields%density, reshape(density, [1,1,size(density)]))
       call lcm_set_thermodynamic_history(temperature, &
          spread(spread(pressure, 1, ny_local), 1, nx_local), qv)
    end subroutine configure_grid_and_fields

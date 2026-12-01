@@ -84,8 +84,8 @@ contains
       if (count == 0) return
 
       temperature = cell_tabs_lcm(i, j, k)
-      pressure = host_fields%pressure%values(k,1,1)
-      air_density = host_fields%density%values(k,1,1)
+      pressure = host_fields%pressure%values(1,1,k)
+      air_density = host_fields%density%values(1,1,k)
       ! Legacy hosts use the density profile for both purposes. A host supplying
       ! moist-air density can attach dry-air density separately for mixing ratios.
       dry_air_density = air_density

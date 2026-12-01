@@ -77,7 +77,7 @@ contains
   ! Cells are not TARGETs; use direct cell access to keep storage ownership unchanged.
   Np=cell_particles(i,j,k)%count
   if(Np>=100000)error stop 'SAM LEM ordering supports fewer than 100000 particles per cell'
-  rho=host_fields%density%values(k,1,1)
+  rho=host_fields%density%values(1,1,k)
   if(allocated(host_fields%dry_air_density%values))rho=host_fields%dry_air_density%values(i,j,k)
   V=real(grid_state%dV(k),real64)
   if(.not.ieee_is_finite(rho).or..not.ieee_is_finite(V).or..not.ieee_is_finite(dt).or. &

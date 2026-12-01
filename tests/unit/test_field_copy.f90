@@ -30,7 +30,7 @@ program test_field_copy
    call assert_true(temperature_field%long_name == "Air temperature", "temperature description")
    call assert_true(all(temperature_field%dimensions == [character(len=8) :: "x","y","z"]), &
                     "volume physical dimensions")
-   call assert_true(all(host_fields%pressure%dimensions == [character(len=8) :: "z","",""]), &
+   call assert_true(all(host_fields%pressure%dimensions == [character(len=8) :: "","","z"]), &
                     "profile physical dimension")
    call assert_true(all(host_fields%u%dimensions == [character(len=8) :: "x_face","y","z"]), &
                     "u staggering")
@@ -45,7 +45,7 @@ program test_field_copy
    call assert_true(all(host_fields%v%expected_shape == [2,3,2]), "configured v staggering")
    call assert_true(all(host_fields%w%expected_shape == [2,2,3]), "configured w staggering")
    call assert_true(all(temperature_field%expected_shape == [2,2,2]), "configured volume size")
-   call assert_true(all(host_fields%pressure%expected_shape == [2,1,1]), "configured profile size")
+   call assert_true(all(host_fields%pressure%expected_shape == [1,1,2]), "configured profile size")
    call assert_true(.not. allocated(host_fields%dry_air_density%values), "setup leaves optional input absent")
 
    u_face = 1.0_real64
@@ -79,10 +79,10 @@ program test_field_copy
    dry_density = 1.0_real64
    static_energy = 300.0_real64
    liquid = 0.001_real64
-   call lcm_set_field(host_fields%pressure, reshape(pressure, [size(pressure),1,1]))
-   call lcm_set_field(host_fields%density, reshape(density, [size(density),1,1]))
-   call assert_true(all(shape(host_fields%pressure%values) == [2,1,1]), "pressure profile storage")
-   call assert_true(all(shape(host_fields%density%values) == [2,1,1]), "density profile storage")
+   call lcm_set_field(host_fields%pressure, reshape(pressure, [1,1,size(pressure)]))
+   call lcm_set_field(host_fields%density, reshape(density, [1,1,size(density)]))
+   call assert_true(all(shape(host_fields%pressure%values) == [1,1,2]), "pressure profile storage")
+   call assert_true(all(shape(host_fields%density%values) == [1,1,2]), "density profile storage")
    call lcm_set_field(host_fields%dry_air_density, dry_density)
    call lcm_set_field(host_fields%static_energy, static_energy)
    call lcm_set_field(host_fields%cloud_liquid, liquid)
@@ -103,8 +103,8 @@ program test_field_copy
    call assert_true(all(host_fields%w%values == 3.0_real64), "w independent of host")
    call assert_true(all(temperature_field%values == 280.0_real64), "temperature independent of host")
    call assert_true(all(host_fields%qv%values == 0.008_real64), "qv independent of host")
-   call assert_true(all(host_fields%pressure%values(:,1,1) == [100000.0_real64, 98000.0_real64]), "pressure independent of host")
-   call assert_true(all(host_fields%density%values(:,1,1) == [1.2_real64, 1.1_real64]), "density independent of host")
+   call assert_true(all(host_fields%pressure%values(1,1,:) == [100000.0_real64, 98000.0_real64]), "pressure independent of host")
+   call assert_true(all(host_fields%density%values(1,1,:) == [1.2_real64, 1.1_real64]), "density independent of host")
    call assert_true(all(host_fields%dry_air_density%values == 1.0_real64), "dry density independent of host")
    call assert_true(all(host_fields%static_energy%values == 300.0_real64), "static energy independent of host")
    call assert_true(all(host_fields%cloud_liquid%values == 0.001_real64), "liquid independent of host")
@@ -113,8 +113,8 @@ program test_field_copy
    call lcm_set_field(host_fields%v, v_face)
    call lcm_set_field(host_fields%w, w_face)
    call lcm_set_field(host_fields%qv, qv)
-   call lcm_set_field(host_fields%pressure, reshape(pressure, [size(pressure),1,1]))
-   call lcm_set_field(host_fields%density, reshape(density, [size(density),1,1]))
+   call lcm_set_field(host_fields%pressure, reshape(pressure, [1,1,size(pressure)]))
+   call lcm_set_field(host_fields%density, reshape(density, [1,1,size(density)]))
    call assert_true(all(host_fields%u%values == -1.0_real64), "u explicitly updated")
    call assert_true(all(host_fields%v%values == -2.0_real64), "v explicitly updated")
    call assert_true(all(host_fields%w%values == -3.0_real64), "w explicitly updated")
@@ -138,17 +138,17 @@ program test_field_copy
 
    ! Hosts explicitly pack profiles into the same rank-3 storage convention.
    pressure = [91000.0_real64, 90000.0_real64]
-   call lcm_set_field(host_fields%pressure, reshape(pressure, [2,1,1]))
+   call lcm_set_field(host_fields%pressure, reshape(pressure, [1,1,2]))
    pressure = 0.0_real64
-   call assert_true(all(host_fields%pressure%values(:,1,1) == [91000.0_real64, 90000.0_real64]), &
+   call assert_true(all(host_fields%pressure%values(1,1,:) == [91000.0_real64, 90000.0_real64]), &
                     "packed profile independent of host")
-   call lcm_set_field(host_fields%pressure, reshape(pressure, [size(pressure),1,1]))
+   call lcm_set_field(host_fields%pressure, reshape(pressure, [1,1,size(pressure)]))
    call assert_true(all(host_fields%pressure%values == 0.0_real64), "reshaped profile updates same storage")
 
    call assert_true(all(temperature_field%expected_shape == [2,2,2]), "updates preserve configured shape")
    call assert_true(temperature_field%units == "K", "updates preserve units")
    call assert_true(temperature_field%long_name == "Air temperature", "updates preserve description")
-   call assert_true(all(host_fields%pressure%dimensions == [character(len=8) :: "z","",""]), &
+   call assert_true(all(host_fields%pressure%dimensions == [character(len=8) :: "","","z"]), &
                     "updates preserve physical dimensions")
    call assert_true(count(len_trim(host_fields%pressure%dimensions) > 0) == 1, &
                     "writer sees one physical profile dimension")

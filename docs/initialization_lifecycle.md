@@ -54,21 +54,21 @@ Units, velocity staggering and physical local-domain shapes are unchanged.
 
 All atmospheric input arrays in LCM use rank-3 storage. Volume fields use
 `(nx,ny,nz)`, with the extra face retained on each staggered velocity axis.
-Vertical profiles (`pressure`, `density`) use `(nz,1,1)`: the first index is
-height and the other two indices are singleton storage dimensions. LCM reads
-these as `host_fields%pressure%values(k,1,1)` and `host_fields%density%values(k,1,1)`.
+Vertical profiles (`pressure`, `density`) use `(1,1,nz)`: the third index is
+height and the first two indices are singleton storage dimensions. LCM reads
+these as `host_fields%pressure%values(1,1,k)` and `host_fields%density%values(1,1,k)`.
 The public setter accepts only 3D arrays. The host explicitly reshapes any
 1D profile before supplying it:
 
 ```fortran
 ! Host pressure has shape (nz).
-call lcm_set_field(host_fields%pressure, reshape(pressure, [nz,1,1]))
+call lcm_set_field(host_fields%pressure, reshape(pressure, [1,1,nz]))
 ```
 
-A zero-sized second or third dimension would contain no values and is rejected.
+A zero-sized storage dimension would contain no values and is rejected.
 Output dimensions must describe the physical field, rather than its storage
 rank: pressure and density remain vertical profiles, with only `z` (and `time`
-when recorded over time). A writer should use `variable%values(:,1,1)` for that profile;
+when recorded over time). A writer should use `variable%values(1,1,:)` for that profile;
 it must not interpret the singleton storage axes as horizontal coordinates.
 The `lcm_var_t` structure stores `values`, `var_name`, `long_name`, `units`,
 `dimensions` and `expected_shape`. `lcm_host_fields_t` groups these variables. For example:
@@ -76,8 +76,8 @@ The `lcm_var_t` structure stores `values`, `var_name`, `long_name`, `units`,
 ```fortran
 host_fields%static_energy%values
 host_fields%static_energy%units
-host_fields%pressure%values(:,1,1)
-host_fields%pressure%dimensions ! ["z", "", ""] (padded character strings)
+host_fields%pressure%values(1,1,:)
+host_fields%pressure%dimensions ! ["", "", "z"] (padded character strings)
 ```
 
 Descriptive metadata is initialized with the container; grid setup supplies the
@@ -90,7 +90,7 @@ preserve shape checks and keep metadata unchanged. Values are independently
 allocated copies, not aliases of host memory.
 
 `lcm_set_grid` configures each atmospheric variable's `expected_shape` once,
-including face staggering and `(nz,1,1)` profiles. It does not allocate values,
+including face staggering and `(1,1,nz)` profiles. It does not allocate values,
 so optional inputs remain absent until supplied. Each setter call only checks
 the input shape against `expected_shape`, and allocates on its first copy.
 Unconfigured sizes default to `-1`, so the same comparison rejects them too.
