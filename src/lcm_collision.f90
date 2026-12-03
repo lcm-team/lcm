@@ -1,4 +1,4 @@
-!> Port of SAM micro_coll.f90 lines 1-193, retaining SAM names and layout.
+!> Port of SAM micro_coll.f90 lines 1-628, retaining SAM names and layout.
 !! Reference commit: d19664a04378bd35552f529326369fc45b297495
 !! Helper bodies will follow micro_collision in the same order as SAM.
 !! Incomplete source port: not included in the build or called by lcm_advance.
@@ -200,6 +200,442 @@ CONTAINS
  END SUBROUTINE micro_collision
 
 
- ! Helpers will be implemented here, after the driver, in pinned SAM order.
+ REAL(real64) FUNCTION E_H80(r1,r2)
+!
+!-- Function that interpolates collision efficiencies from Hall (1980, JAS)
+    USE iso_fortran_env, ONLY: real64
+    IMPLICIT NONE
 
+    INTEGER          ::  iq, ir, kr
+    REAL(real64)             ::  pp, qq, rq
+    REAL(real64), INTENT(IN) ::  r1, r2
+
+    REAL(real64), DIMENSION(1:21),      SAVE ::  rat
+    REAL(real64), DIMENSION(1:15),      SAVE ::  r0
+    REAL(real64), DIMENSION(1:15,1:21), SAVE ::  ecoll
+
+    r0  = (/   6.0_real64,   8.0_real64,  10.0_real64, 15.0_real64,  20.0_real64,  25.0_real64,  &
+              30.0_real64,  40.0_real64,  50.0_real64, 60.0_real64,  70.0_real64, 100.0_real64,  &
+             150.0_real64, 200.0_real64, 300.0_real64 /)
+
+    rat = (/ 0.00_real64, 0.05_real64, 0.10_real64, 0.15_real64, 0.20_real64, 0.25_real64,       &
+             0.30_real64, 0.35_real64, 0.40_real64, 0.45_real64, 0.50_real64, 0.55_real64,       &
+             0.60_real64, 0.65_real64, 0.70_real64, 0.75_real64, 0.80_real64, 0.85_real64,       &
+             0.90_real64, 0.95_real64, 1.00_real64 /)
+
+    ecoll(:,1)  = (/ 0.001_real64, 0.001_real64, 0.001_real64, 0.001_real64, 0.001_real64, &
+                     0.001_real64, 0.001_real64, 0.001_real64, 0.001_real64, 0.001_real64, &
+                     0.001_real64, 0.001_real64, 0.001_real64, 0.001_real64, 0.001_real64 /)
+    ecoll(:,2)  = (/ 0.003_real64, 0.003_real64, 0.003_real64, 0.004_real64, 0.005_real64, &
+                     0.005_real64, 0.005_real64, 0.010_real64, 0.100_real64, 0.050_real64, &
+                     0.200_real64, 0.500_real64, 0.770_real64, 0.870_real64, 0.970_real64 /)
+    ecoll(:,3)  = (/ 0.007_real64, 0.007_real64, 0.007_real64, 0.008_real64, 0.009_real64, &
+                     0.010_real64, 0.010_real64, 0.070_real64, 0.400_real64, 0.430_real64, &
+                     0.580_real64, 0.790_real64, 0.930_real64, 0.960_real64, 1.000_real64 /)
+    ecoll(:,4)  = (/ 0.009_real64, 0.009_real64, 0.009_real64, 0.012_real64, 0.015_real64, &
+                     0.010_real64, 0.020_real64, 0.280_real64, 0.600_real64, 0.640_real64, &
+                     0.750_real64, 0.910_real64, 0.970_real64, 0.980_real64, 1.000_real64 /)
+    ecoll(:,5)  = (/ 0.014_real64, 0.014_real64, 0.014_real64, 0.015_real64, 0.016_real64, &
+                     0.030_real64, 0.060_real64, 0.500_real64, 0.700_real64, 0.770_real64, &
+                     0.840_real64, 0.950_real64, 0.970_real64, 1.000_real64, 1.000_real64 /)
+    ecoll(:,6)  = (/ 0.017_real64, 0.017_real64, 0.017_real64, 0.020_real64, 0.022_real64, &
+                     0.060_real64, 0.100_real64, 0.620_real64, 0.780_real64, 0.840_real64, &
+                     0.880_real64, 0.950_real64, 1.000_real64, 1.000_real64, 1.000_real64 /)
+    ecoll(:,7)  = (/ 0.030_real64, 0.030_real64, 0.024_real64, 0.022_real64, 0.032_real64, &
+                     0.062_real64, 0.200_real64, 0.680_real64, 0.830_real64, 0.870_real64, &
+                     0.900_real64, 0.950_real64, 1.000_real64, 1.000_real64, 1.000_real64 /)
+    ecoll(:,8)  = (/ 0.025_real64, 0.025_real64, 0.025_real64, 0.036_real64, 0.043_real64, &
+                     0.130_real64, 0.270_real64, 0.740_real64, 0.860_real64, 0.890_real64, &
+                     0.920_real64, 1.000_real64, 1.000_real64, 1.000_real64, 1.000_real64 /)
+    ecoll(:,9)  = (/ 0.027_real64, 0.027_real64, 0.027_real64, 0.040_real64, 0.052_real64, &
+                     0.200_real64, 0.400_real64, 0.780_real64, 0.880_real64, 0.900_real64, &
+                     0.940_real64, 1.000_real64, 1.000_real64, 1.000_real64, 1.000_real64 /)
+    ecoll(:,10) = (/ 0.030_real64, 0.030_real64, 0.030_real64, 0.047_real64, 0.064_real64, &
+                     0.250_real64, 0.500_real64, 0.800_real64, 0.900_real64, 0.910_real64, &
+                     0.950_real64, 1.000_real64, 1.000_real64, 1.000_real64, 1.000_real64 /)
+    ecoll(:,11) = (/ 0.040_real64, 0.040_real64, 0.033_real64, 0.037_real64, 0.068_real64, &
+                     0.240_real64, 0.550_real64, 0.800_real64, 0.900_real64, 0.910_real64, &
+                     0.950_real64, 1.000_real64, 1.000_real64, 1.000_real64, 1.000_real64 /)
+    ecoll(:,12) = (/ 0.035_real64, 0.035_real64, 0.035_real64, 0.055_real64, 0.079_real64, &
+                     0.290_real64, 0.580_real64, 0.800_real64, 0.900_real64, 0.910_real64, &
+                     0.950_real64, 1.000_real64, 1.000_real64, 1.000_real64, 1.000_real64 /)
+    ecoll(:,13) = (/ 0.037_real64, 0.037_real64, 0.037_real64, 0.062_real64, 0.082_real64, &
+                     0.290_real64, 0.590_real64, 0.780_real64, 0.900_real64, 0.910_real64, &
+                     0.950_real64, 1.000_real64, 1.000_real64, 1.000_real64, 1.000_real64 /)
+    ecoll(:,14) = (/ 0.037_real64, 0.037_real64, 0.037_real64, 0.060_real64, 0.080_real64, &
+                     0.290_real64, 0.580_real64, 0.770_real64, 0.890_real64, 0.910_real64, &
+                     0.950_real64, 1.000_real64, 1.000_real64, 1.000_real64, 1.000_real64 /)
+    ecoll(:,15) = (/ 0.037_real64, 0.037_real64, 0.037_real64, 0.041_real64, 0.075_real64, &
+                     0.250_real64, 0.540_real64, 0.760_real64, 0.880_real64, 0.920_real64, &
+                     0.950_real64, 1.000_real64, 1.000_real64, 1.000_real64, 1.000_real64 /)
+    ecoll(:,16) = (/ 0.037_real64, 0.037_real64, 0.037_real64, 0.052_real64, 0.067_real64, &
+                     0.250_real64, 0.510_real64, 0.770_real64, 0.880_real64, 0.930_real64, &
+                     0.970_real64, 1.000_real64, 1.000_real64, 1.000_real64, 1.000_real64 /)
+    ecoll(:,17) = (/ 0.037_real64, 0.037_real64, 0.037_real64, 0.047_real64, 0.057_real64, &
+                     0.250_real64, 0.490_real64, 0.770_real64, 0.890_real64, 0.950_real64, &
+                     1.000_real64, 1.000_real64, 1.000_real64, 1.000_real64, 1.000_real64 /)
+    ecoll(:,18) = (/ 0.036_real64, 0.036_real64, 0.036_real64, 0.042_real64, 0.048_real64, &
+                     0.230_real64, 0.470_real64, 0.780_real64, 0.920_real64, 1.000_real64, &
+                     1.020_real64, 1.020_real64, 1.020_real64, 1.020_real64, 1.020_real64 /)
+    ecoll(:,19) = (/ 0.040_real64, 0.040_real64, 0.035_real64, 0.033_real64, 0.040_real64, &
+                     0.112_real64, 0.450_real64, 0.790_real64, 1.010_real64, 1.030_real64, &
+                     1.040_real64, 1.040_real64, 1.040_real64, 1.040_real64, 1.040_real64 /)
+    ecoll(:,20) = (/ 0.033_real64, 0.033_real64, 0.033_real64, 0.033_real64, 0.033_real64, &
+                     0.119_real64, 0.470_real64, 0.950_real64, 1.300_real64, 1.700_real64, &
+                     2.300_real64, 2.300_real64, 2.300_real64, 2.300_real64, 2.300_real64 /)
+    ecoll(:,21) = (/ 0.027_real64, 0.027_real64, 0.027_real64, 0.027_real64, 0.027_real64, &
+                     0.125_real64, 0.520_real64, 1.400_real64, 2.300_real64, 3.000_real64, &
+                     4.000_real64, 4.000_real64, 4.000_real64, 4.000_real64, 4.000_real64 /)
+
+!
+!-- Calculate the radius class index of particles with respect to array r0.
+!-- Radius has to be in microns
+    DO  kr = 1, 15
+       IF ( MAX( r1, r2 ) * 1.0E6_real64 < r0(kr) )  THEN
+          ir = kr
+          EXIT
+       ENDIF
+    ENDDO
+    IF ( MAX( r1, r2 ) * 1.0E6_real64 >= r0(15) )  ir = 16
+!
+!-- Two-dimensional linear interpolation of the collision efficiency.
+!-- Radius has to be in microns
+    rq = MIN( r1 / r2, r2 / r1 )
+    iq = INT( rq * 20 ) + 1
+    iq = MAX( iq , 2)
+
+    IF ( ir < 16 )  THEN
+       IF ( ir >= 2 )  THEN
+          pp = ( ( MAX( r1, r2 ) * 1.0E6_real64 ) - r0(ir-1) ) / &
+               ( r0(ir) - r0(ir-1) )
+          qq = ( rq - rat(iq-1) ) / ( rat(iq) - rat(iq-1) )
+
+          E_H80 = ( 1.0_real64 - pp ) * ( 1.0_real64 - qq )                &
+                  * ecoll(ir-1,iq-1)                         &
+                  + pp * ( 1.0_real64 - qq ) * ecoll(ir,iq-1)       &
+                  + qq * ( 1.0_real64 - pp ) * ecoll(ir-1,iq)       &
+                  + pp * qq * ecoll(ir,iq)
+       ELSE
+          qq = ( rq - rat(iq-1) ) / ( rat(iq) - rat(iq-1) )
+
+          E_H80 = ( 1.0_real64 - qq ) * ecoll(1,iq-1) + qq * ecoll(1,iq)
+       ENDIF
+    ELSE
+       qq = ( rq - rat(iq-1) ) / ( rat(iq) - rat(iq-1) )
+
+       E_H80 = MIN( ( 1.0_real64 - qq ) * ecoll(15,iq-1) + qq * ecoll(15,iq), 1.0_real64 )
+    ENDIF
+
+    IF ( E_H80 < 1.0E-20_real64 )  E_H80 = 0.0_real64
+
+ END FUNCTION E_H80
+
+ REAL(real64) FUNCTION gck(r1,r2,ws1,ws2,epsilon,tke)
+    USE iso_fortran_env, ONLY: real64
+
+    USE lcm_parameters, ONLY : pi, muelq => molecular_viscosity_air, ggr => gravity
+
+    IMPLICIT NONE
+
+    REAL(real64) ::  ao, ao_gr, bbb, be, b1, b2, ccc, c1, c1_gr, c2, d1, d2, eta, e1,  &
+             e2, fao_gr, fr, grfin, lambda, lambda_re, lf, rc, rrp, sst, tauk, &
+             tl, t2, tt, t1, urms, vk, vrms1xy, vrms2xy, v1, v1v2xy, v1xysq,   &
+             v2, v2xysq, wrfin, wrgrav2, wrtur2xy, xx, yy, z, st1, tau1, st2,  &
+             tau2, vis_kin
+
+    REAL(real64), INTENT(IN) ::  r1, r2, ws1, ws2, epsilon, tke
+
+    REAL(real64), PARAMETER  :: rho_dummy = 1.2_real64
+
+!    urms      = 2.02 * ( epsilon / 0.04 )**( 1.0 / 3.0 ) !from Riechelmann et al. (2012), assumes a lengthscale L = 374 m, tke ~ ( L * epsilon )**(2/3)
+    urms      = SQRT( 2.0_real64 / 3.0_real64 * tke ) ! relates root mean square velocity to sgs TKE.
+
+    vis_kin   = muelq / rho_dummy  ! get kinematic viscosity
+
+    lambda    = urms * SQRT( 15.0_real64 * vis_kin / epsilon )     ! Taylor microscale
+    lambda_re = urms**2 * SQRT( 15.0_real64 / epsilon / vis_kin )  ! Taylor microscale Reynolds number
+    tl        = urms**2 / epsilon
+    lf        = 0.5_real64 * urms**3 / epsilon
+    tauk      = SQRT( vis_kin / epsilon )
+    eta       = ( vis_kin**3 / epsilon )**0.25_real64
+    vk        = eta / tauk
+
+    ao = ( 11.0_real64 + 7.0_real64 * lambda_re ) / ( 205.0_real64 + lambda_re )
+    tt = SQRT( 2.0_real64 * lambda_re / ( SQRT( 15.0_real64 ) * ao ) ) * tauk
+
+    tau1 = ws1 / ggr   ! inertial time scale
+    st1  = tau1 / tauk  ! Stokes number
+    tau2 = ws2 / ggr   ! inertial time scale
+    st2  = tau2 / tauk  ! Stokes number
+
+!
+!-- Calculate average radial relative velocity at contact (wrfin)
+    z   = tt / tl
+    be  = SQRT( 2.0_real64 ) * lambda / lf
+    bbb = SQRT( 1.0_real64 - 2.0_real64 * be**2 )
+    d1  = ( 1.0_real64 + bbb ) / ( 2.0_real64 * bbb )
+    e1  = lf * ( 1.0_real64 + bbb ) * 0.5_real64
+    d2  = ( 1.0_real64 - bbb ) * 0.5_real64 / bbb
+    e2  = lf * ( 1.0_real64 - bbb ) * 0.5_real64
+    ccc = SQRT( 1.0_real64 - 2.0_real64 * z**2 )
+    b1  = ( 1.0_real64 + ccc ) * 0.5_real64 / ccc
+    c1  = tl * ( 1.0_real64 + ccc ) * 0.5_real64
+    b2  = ( 1.0_real64 - ccc ) * 0.5_real64 / ccc
+    c2  = tl * ( 1.0_real64 - ccc ) * 0.5_real64
+
+    v1  = ws1
+    t1  = tau1
+    v2  = ws2
+    t2  = tau2
+    rrp = r1 + r2
+
+    v1xysq  = b1 * d1 * phi_w(c1,e1,v1,t1) - b1 * d2 * phi_w(c1,e2,v1,t1) &
+              - b2 * d1 * phi_w(c2,e1,v1,t1) + b2 * d2 * phi_w(c2,e2,v1,t1)
+    v1xysq  = v1xysq * urms**2 / t1
+              vrms1xy = SQRT( v1xysq )
+
+    v2xysq  = b1 * d1 * phi_w(c1,e1,v2,t2) - b1 * d2 * phi_w(c1,e2,v2,t2) &
+              - b2 * d1 * phi_w(c2,e1,v2,t2) + b2 * d2 * phi_w(c2,e2,v2,t2)
+    v2xysq  = v2xysq * urms**2 / t2
+    vrms2xy = SQRT( v2xysq )
+
+    IF ( ws1 >= ws2 )  THEN
+       v1 = ws1
+       t1 = tau1
+       v2 = ws2
+       t2 = tau2
+    ELSE
+       v1 = ws2
+       t1 = tau2
+       v2 = ws1
+       t2 = tau1
+    ENDIF
+
+    v1v2xy   =  b1 * d1 * zhi(c1,e1,v1,t1,v2,t2) - &
+                b1 * d2 * zhi(c1,e2,v1,t1,v2,t2) - &
+                b2 * d1 * zhi(c2,e1,v1,t1,v2,t2) + &
+                b2 * d2* zhi(c2,e2,v1,t1,v2,t2)
+    fr       = d1 * EXP( -rrp / e1 ) - d2 * EXP( -rrp / e2 )
+    v1v2xy   = v1v2xy * fr * urms**2 / tau1 / tau2
+    wrtur2xy = vrms1xy**2 + vrms2xy**2 - 2.0_real64 * v1v2xy
+    IF ( wrtur2xy < 0.0_real64 )  wrtur2xy = 0.0_real64
+    wrgrav2  = pi / 8.0_real64 * ( ws2 - ws1 )**2
+    wrfin    = SQRT( ( 2.0_real64 / pi ) * ( wrtur2xy + wrgrav2) )
+
+!
+!-- Calculate radial distribution function (grfin)
+    IF ( st1 > st1 )  THEN
+       sst = st1
+    ELSE
+       sst = st2
+    ENDIF
+
+    xx = -0.1988_real64 * sst**4 + 1.5275_real64 * sst**3 - 4.2942_real64 *       &
+         sst**2 + 5.3406_real64 * sst
+    IF ( xx < 0.0_real64 )  xx = 0.0_real64
+    yy = 0.1886_real64 * EXP( 20.306_real64 / lambda_re )
+
+    c1_gr  =  xx / ( ggr / vk * tauk )**yy
+
+    ao_gr  = ao + ( pi / 8.0_real64 ) * ( ggr / vk * tauk )**2
+    fao_gr = 20.115_real64 * SQRT( ao_gr / lambda_re )
+    rc     = SQRT( fao_gr * ABS( st2 - st1 ) ) * eta
+
+    grfin  = ( ( eta**2 + rc**2 ) / ( rrp**2 + rc**2) )**( c1_gr*0.5_real64 )
+    IF ( grfin < 1.0_real64 )  grfin = 1.0_real64
+
+!
+!-- Calculate general collection kernel (without the consideration of
+!-- collection efficiencies)
+    gck = 2.0_real64 * pi * rrp**2 * wrfin * grfin
+
+ END FUNCTION gck
+
+ REAL(real64) FUNCTION phi_w( a, b, vsett, tau0 )
+    USE iso_fortran_env, ONLY: real64
+!
+!-- Function used in the Ayala et al. (2008, NJP) analytical model for turbulent
+!-- effects on the collision kernel
+    IMPLICIT NONE
+
+    REAL(real64), INTENT(IN) ::  a, b, tau0, vsett
+    REAL(real64)             ::  aa1
+
+    aa1 = 1.0_real64 / tau0 + 1.0_real64 / a + vsett / b
+    phi_w = 1.0_real64 / aa1  - 0.5_real64 * vsett / b / aa1**2
+
+ END FUNCTION phi_w
+
+ REAL(real64) FUNCTION zhi( a, b, vsett1, tau1, vsett2, tau2 )
+    USE iso_fortran_env, ONLY: real64
+!
+!-- Function used in the Ayala et al. (2008, NJP) analytical model for turbulent
+!-- effects on the collision kernel
+    IMPLICIT NONE
+
+    REAL(real64), INTENT(IN) ::  a, b, tau1, tau2, vsett1, vsett2
+    REAL(real64)             ::  aa1, aa2, aa3, aa4, aa5, aa6
+
+    aa1 = vsett2 / b - 1.0_real64 / tau2 - 1.0_real64 / a
+    aa2 = vsett1 / b + 1.0_real64 / tau1 + 1.0_real64 / a
+    aa3 = ( vsett1 - vsett2 ) / b + 1.0_real64 / tau1 + 1.0_real64 / tau2
+    aa4 = ( vsett2 / b )**2 - ( 1.0_real64 / tau2 + 1.0_real64 / a )**2
+    aa5 = vsett2 / b + 1.0_real64 / tau2 + 1.0_real64 / a
+    aa6 = 1.0_real64 / tau1 - 1.0_real64 / a + ( 1.0_real64 / tau2 + 1.0_real64 / a) * vsett1 / vsett2
+
+    zhi = (1.0_real64 / aa1 - 1.0_real64 / aa2 ) * ( vsett1 - vsett2 ) * 0.5_real64 /    &
+          b / aa3**2 + ( 4.0_real64 / aa4 - 1.0_real64 / aa5**2 - 1.0_real64 / aa1**2 )  &
+          * vsett2 * 0.5_real64 / b /aa6 + ( 2.0_real64 * ( b / aa2 - b / aa1 ) - &
+          vsett1 / aa2**2 + vsett2 / aa1**2 ) * 0.5_real64 / b / aa3
+
+ END FUNCTION zhi
+
+ REAL(real64) FUNCTION E_turb(r1,r2,epsilon)
+    USE iso_fortran_env, ONLY: real64
+!
+!-- Function to get turbulent collision efficiencies (Wang and Grabowski, 2009, QJRMS)
+    IMPLICIT NONE
+
+    INTEGER :: iq, ir, kr, kq
+
+    INTEGER :: ira1, ira2
+
+    REAL(real64) ::  pp, qq, rq, y1, y2, y3, r1_micro, r2_micro
+
+    REAL(real64), DIMENSION(1:11) ::  rat           !<
+    REAL(real64), DIMENSION(1:7)  ::  r0            !<
+
+    REAL(real64), DIMENSION(1:7,1:11) ::  ecoll_100, ecoll_400 !<
+
+    REAL(real64), INTENT(IN) ::  r1, r2, epsilon
+
+!
+!-- Initial assignment of constants
+    r0  = (/  10.0_real64, 20.0_real64, 30.0_real64, 40.0_real64, 50.0_real64, 60.0_real64,  &
+             100.0_real64 /)
+
+    rat = (/ 0.0_real64, 0.1_real64, 0.2_real64, 0.3_real64, 0.4_real64, 0.5_real64, 0.6_real64, &
+             0.7_real64, 0.8_real64, 0.9_real64, 1.0_real64 /)
+!
+!-- Tabulated turbulent enhancement factor at 100 cm**2/s**3
+    ecoll_100(:,1)  = (/  1.74_real64,   1.74_real64,   1.773_real64, 1.49_real64,  &
+                          1.207_real64,  1.207_real64,  1.0_real64 /)
+    ecoll_100(:,2)  = (/  1.46_real64,   1.46_real64,   1.421_real64, 1.245_real64, &
+                          1.069_real64,  1.069_real64,  1.0_real64 /)
+    ecoll_100(:,3)  = (/  1.32_real64,   1.32_real64,   1.245_real64, 1.123_real64, &
+                          1.000_real64,  1.000_real64,  1.0_real64 /)
+    ecoll_100(:,4)  = (/  1.250_real64,  1.250_real64,  1.148_real64, 1.087_real64, &
+                          1.025_real64,  1.025_real64,  1.0_real64 /)
+    ecoll_100(:,5)  = (/  1.186_real64,  1.186_real64,  1.066_real64, 1.060_real64, &
+                          1.056_real64,  1.056_real64,  1.0_real64 /)
+    ecoll_100(:,6)  = (/  1.045_real64,  1.045_real64,  1.000_real64, 1.014_real64, &
+                          1.028_real64,  1.028_real64,  1.0_real64 /)
+    ecoll_100(:,7)  = (/  1.070_real64,  1.070_real64,  1.030_real64, 1.038_real64, &
+                          1.046_real64,  1.046_real64,  1.0_real64 /)
+    ecoll_100(:,8)  = (/  1.000_real64,  1.000_real64,  1.054_real64, 1.042_real64, &
+                          1.029_real64,  1.029_real64,  1.0_real64 /)
+    ecoll_100(:,9)  = (/  1.223_real64,  1.223_real64,  1.117_real64, 1.069_real64, &
+                          1.021_real64,  1.021_real64,  1.0_real64 /)
+    ecoll_100(:,10) = (/  1.570_real64,  1.570_real64,  1.244_real64, 1.166_real64, &
+                          1.088_real64,  1.088_real64,  1.0_real64 /)
+    ecoll_100(:,11) = (/ 20.3_real64,   20.3_real64,   14.6_real64,   8.61_real64,  &
+                          2.60_real64,   2.60_real64,   1.0_real64 /)
+!
+!-- Tabulated turbulent enhancement factor at 400 cm**2/s**3
+    ecoll_400(:,1)  = (/  4.976_real64,  4.976_real64,  3.593_real64,  2.519_real64, &
+                          1.445_real64,  1.445_real64,  1.0_real64 /)
+    ecoll_400(:,2)  = (/  2.984_real64,  2.984_real64,  2.181_real64,  1.691_real64, &
+                          1.201_real64,  1.201_real64,  1.0_real64 /)
+    ecoll_400(:,3)  = (/  1.988_real64,  1.988_real64,  1.475_real64,  1.313_real64, &
+                          1.150_real64,  1.150_real64,  1.0_real64 /)
+    ecoll_400(:,4)  = (/  1.490_real64,  1.490_real64,  1.187_real64,  1.156_real64, &
+                          1.126_real64,  1.126_real64,  1.0_real64 /)
+    ecoll_400(:,5)  = (/  1.249_real64,  1.249_real64,  1.088_real64,  1.090_real64, &
+                          1.092_real64,  1.092_real64,  1.0_real64 /)
+    ecoll_400(:,6)  = (/  1.139_real64,  1.139_real64,  1.130_real64,  1.091_real64, &
+                          1.051_real64,  1.051_real64,  1.0_real64 /)
+    ecoll_400(:,7)  = (/  1.220_real64,  1.220_real64,  1.190_real64,  1.138_real64, &
+                          1.086_real64,  1.086_real64,  1.0_real64 /)
+    ecoll_400(:,8)  = (/  1.325_real64,  1.325_real64,  1.267_real64,  1.165_real64, &
+                          1.063_real64,  1.063_real64,  1.0_real64 /)
+    ecoll_400(:,9)  = (/  1.716_real64,  1.716_real64,  1.345_real64,  1.223_real64, &
+                          1.100_real64,  1.100_real64,  1.0_real64 /)
+    ecoll_400(:,10) = (/  3.788_real64,  3.788_real64,  1.501_real64,  1.311_real64, &
+                          1.120_real64,  1.120_real64,  1.0_real64 /)
+    ecoll_400(:,11) = (/ 36.52_real64,  36.52_real64,  19.16_real64,  22.80_real64,  &
+                          26.0_real64,   26.0_real64,    1.0_real64 /)
+!
+!-- Calculate the radius class index of particles with respect to array r0
+!-- The droplet radius has to be given in microns.
+    r1_micro = r1 * 1.0E6_real64
+    DO  kr = 1, 7
+       IF ( r1_micro < r0(kr) )  THEN
+          ira1 = kr
+          EXIT
+       ENDIF
+    ENDDO
+    IF ( r1_micro >= r0(7) )  ira1 = 8
+    r2_micro = r2 * 1.0E6_real64
+    DO  kr = 1, 7
+       IF ( r2_micro < r0(kr) )  THEN
+          ira2 = kr
+          EXIT
+       ENDIF
+    ENDDO
+    IF ( r2_micro >= r0(7) )  ira2 = 8
+
+!
+!-- Two-dimensional linear interpolation of the turbulent enhancement factor.
+!-- The droplet radius has to be given in microns.
+    ir = MAX( ira1, ira2 )
+    rq = MIN( r1 / r2, r2 / r1 )
+
+    DO  kq = 2, 11
+       IF ( rq <= rat(kq) )  THEN
+          iq = kq
+          EXIT
+       ENDIF
+    ENDDO
+
+    y1 = 1.0_real64  ! turbulent enhancement factor at 0 m**2/s**3
+
+    IF ( ir < 8 )  THEN
+       IF ( ir >= 2 )  THEN
+          pp = ( MAX( r1, r2 ) * 1.0E6_real64 -  &
+               r0(ir-1) ) / ( r0(ir) - r0(ir-1) )
+          qq = ( rq - rat(iq-1) ) / ( rat(iq) - rat(iq-1) )
+          y2 = ( 1.0_real64 - pp ) * ( 1.0_real64 - qq ) * ecoll_100(ir-1,iq-1) + &
+               pp * ( 1.0_real64 - qq ) * ecoll_100(ir,iq-1)        + &
+               qq * ( 1.0_real64 - pp ) * ecoll_100(ir-1,iq)        + &
+               pp * qq           * ecoll_100(ir,iq)
+          y3 = ( 1.0_real64-pp ) * ( 1.0_real64 - qq ) * ecoll_400(ir-1,iq-1)      + &
+               pp * ( 1.0_real64 - qq ) * ecoll_400(ir,iq-1)        + &
+               qq * ( 1.0_real64 - pp ) * ecoll_400(ir-1,iq)        + &
+               pp * qq           * ecoll_400(ir,iq)
+       ELSE
+          qq = ( rq - rat(iq-1) ) / ( rat(iq) - rat(iq-1) )
+          y2 = ( 1.0_real64 - qq ) * ecoll_100(1,iq-1) + qq * ecoll_100(1,iq)
+          y3 = ( 1.0_real64 - qq ) * ecoll_400(1,iq-1) + qq * ecoll_400(1,iq)
+       ENDIF
+    ELSE
+       qq = ( rq - rat(iq-1) ) / ( rat(iq) - rat(iq-1) )
+       y2 = ( 1.0_real64 - qq ) * ecoll_100(7,iq-1) + qq * ecoll_100(7,iq)
+       y3 = ( 1.0_real64 - qq ) * ecoll_400(7,iq-1) + qq * ecoll_400(7,iq)
+    ENDIF
+!
+!-- Linear interpolation of turbulent enhancement factor
+    IF ( epsilon <= 0.01_real64 )  THEN
+       E_turb = ( epsilon - 0.01_real64 ) / ( 0.0_real64  - 0.01_real64 ) * y1 &
+                + ( epsilon - 0.0_real64  ) / ( 0.01_real64 - 0.0_real64  ) * y2
+    ELSEIF ( epsilon <= 0.06_real64 )  THEN
+       E_turb = ( epsilon - 0.04_real64 ) / ( 0.01_real64 - 0.04_real64 ) * y2 &
+                + ( epsilon - 0.01_real64 ) / ( 0.04_real64 - 0.01_real64 ) * y3
+    ELSE
+       E_turb = ( 0.06_real64 - 0.04_real64 ) / ( 0.01_real64 - 0.04_real64 ) * y2 &
+                + ( 0.06_real64 - 0.01_real64 ) / ( 0.04_real64 - 0.01_real64 ) * y3
+    ENDIF
+
+    IF ( E_turb < 1.0_real64 )  E_turb = 1.0_real64
+
+ END FUNCTION E_turb
 END MODULE lcm_collision
