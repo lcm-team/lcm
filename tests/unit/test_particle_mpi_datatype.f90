@@ -86,6 +86,7 @@ contains
       message%particle%axis_c = real_base + 4.25_real64
       message%particle%density = real_base + 4.50_real64
       message%particle%rimed_mass = real_base + 4.75_real64
+      message%particle%cold_fraction = 0.1_real64 * real(owner_rank + sequence, real64)
       message%particle%freezing_temperature = real_base + 5.00_real64
       message%particle%in_surface_area = real_base + &
          [5.25_real64, 5.50_real64, 5.75_real64, 6.00_real64]
@@ -135,6 +136,8 @@ contains
       call assert_real64(actual%particle%density, expected%particle%density, 'density')
       call assert_real64(actual%particle%rimed_mass, expected%particle%rimed_mass, &
                          'rimed_mass')
+      call assert_real64(actual%particle%cold_fraction, expected%particle%cold_fraction, &
+                         'cold_fraction')
       call assert_real64(actual%particle%freezing_temperature, &
                          expected%particle%freezing_temperature, &
                          'freezing_temperature')
