@@ -160,6 +160,7 @@ contains
       result_particle%density = seed + 14.0_real64
       result_particle%rimed_mass = seed + 15.0_real64
       result_particle%freezing_temperature = seed + 16.0_real64
+      result_particle%cold_fraction = 0.125_real64 * real(source_rank + 1, real64)
       result_particle%in_surface_area = seed + &
          [17.0_real64, 18.0_real64, 19.0_real64, 20.0_real64]
       result_particle%aerosol_portions = seed + &
@@ -183,6 +184,8 @@ contains
       call assert_true(actual%id == expected%id, description // ' id')
       call assert_true(actual%particle_type == expected%particle_type, &
                        description // ' type')
+      call assert_true(actual%cold_fraction == expected%cold_fraction, &
+                       description // ' cold fraction')
       call assert_true(all([actual%x, actual%y, actual%z, actual%u, actual%v, &
                             actual%w, actual%u_sgs, actual%v_sgs, actual%w_sgs] == &
                            [expected%x, expected%y, expected%z, expected%u, &

@@ -2,11 +2,9 @@
 !!
 !! Transported thermodynamic history is supplied by the host before process
 !! calls. Raw process increments are diagnostic state with a separate reset
-!! lifecycle. All field arrays and their metadata are owned by lcm_fields;
-!! this module manages the history and diagnostic lifecycle.
+!! lifecycle. Host atmospheric fields remain owned by lcm_host_fields.
 module lcm_microphysics_state
    use iso_fortran_env, only: real64
-   use lcm_fields, only: fields, lcm_set_field, lcm_allocate_field
    use lcm_config_state, only: config_state
    use lcm_grid_state, only: grid_state
 
@@ -18,6 +16,21 @@ module lcm_microphysics_state
    public :: lcm_get_cell_mean_history
    public :: lcm_reset_condensation_diagnostics
    public :: lcm_add_condensation_diagnostics
+   public :: lcm_reset_breakup_diagnostics
+   public :: lcm_add_breakup_diagnostics
+
+   real(real64), allocatable :: transported_temperature(:,:,:)
+   real(real64), allocatable :: transported_pressure(:,:,:)
+   real(real64), allocatable :: transported_qv(:,:,:)
+
+   ! Raw per-step increments, retained for a future diagnostics/output reader.
+   real(real64), allocatable :: condensation_mass(:,:,:)
+   real(real64), allocatable :: evaporation_mass(:,:,:)
+   real(real64), allocatable :: activation_weight(:,:,:)
+   real(real64), allocatable :: deactivation_weight(:,:,:)
+   ! Raw represented fragment numbers, before volume/timestep normalization.
+   real(real64), allocatable :: breakup_number(:,:,:)
+   real(real64), allocatable :: breakup_number_profile(:)
 
 contains
 
@@ -34,30 +47,32 @@ contains
           any(shape(qv) /= local_shape)) then
          error stop 'LCM thermodynamic history field shape does not match the grid'
       endif
-      call lcm_set_field(fields%transported_temperature, temperature)
-      call lcm_set_field(fields%transported_pressure, pressure)
-      call lcm_set_field(fields%transported_qv, qv)
+      if (.not. allocated(transported_temperature)) allocate(transported_temperature, mold=temperature)
+      transported_temperature = temperature
+      if (.not. allocated(transported_pressure)) allocate(transported_pressure, mold=pressure)
+      transported_pressure = pressure
+      if (.not. allocated(transported_qv)) allocate(transported_qv, mold=qv)
+      transported_qv = qv
    end subroutine lcm_set_thermodynamic_history
 
    !> Allocate process history and diagnostic accumulators during LCM init.
    subroutine lcm_initialize_microphysics_state()
-      if (allocated(fields%condensation_mass%values)) then
+      integer :: nx, ny, nz
+
+      if (allocated(condensation_mass)) then
          error stop 'LCM microphysics state has already been initialized'
       endif
 
-      if (.not. config_state%switch_lem_micro .and. .not. allocated(fields%transported_temperature%values)) then
+      nx = grid_state%grid%nx_local
+      ny = grid_state%grid%ny_local
+      nz = grid_state%grid%nz
+      if (.not. config_state%switch_lem_micro .and. .not. allocated(transported_temperature)) then
          error stop 'LCM non-LEM microphysics requires transported thermodynamic history'
       endif
-      call lcm_allocate_field(fields%condensation_mass)
-      call lcm_allocate_field(fields%evaporation_mass)
-      call lcm_allocate_field(fields%activation_weight)
-      call lcm_allocate_field(fields%deactivation_weight)
-      call lcm_allocate_field(fields%tabs_LCM)
-      call lcm_allocate_field(fields%qv_LCM)
-      call lcm_allocate_field(fields%absolute_supersaturation)
-      call lcm_allocate_field(fields%relative_supersaturation)
-      call lcm_allocate_field(fields%last_temperature)
-      call lcm_reset_condensation_diagnostics()
+      allocate(condensation_mass(nx,ny,nz), evaporation_mass(nx,ny,nz), &
+               activation_weight(nx,ny,nz), deactivation_weight(nx,ny,nz))
+      allocate(breakup_number(nx,ny,nz), breakup_number_profile(nz))
+      call lcm_reset_breakup_diagnostics()
    end subroutine lcm_initialize_microphysics_state
 
    !> Return the host-supplied transported previous state for non-LEM growth.
@@ -65,22 +80,22 @@ contains
       integer, intent(in) :: i, j, k
       real(real64), intent(out) :: temperature, pressure, qv
 
-      if (.not. allocated(fields%transported_temperature%values)) then
+      if (.not. allocated(transported_temperature)) then
          error stop 'LCM non-LEM microphysics requires transported thermodynamic history'
       endif
-      temperature = fields%transported_temperature%values(i,j,k)
-      pressure = fields%transported_pressure%values(i,j,k)
-      qv = fields%transported_qv%values(i,j,k)
+      temperature = transported_temperature(i,j,k)
+      pressure = transported_pressure(i,j,k)
+      qv = transported_qv(i,j,k)
    end subroutine lcm_get_cell_mean_history
 
    subroutine lcm_reset_condensation_diagnostics()
-      if (.not. allocated(fields%condensation_mass%values)) then
+      if (.not. allocated(condensation_mass)) then
          error stop 'LCM microphysics diagnostics have not been allocated'
       endif
-      fields%condensation_mass%values = 0.0_real64
-      fields%evaporation_mass%values = 0.0_real64
-      fields%activation_weight%values = 0.0_real64
-      fields%deactivation_weight%values = 0.0_real64
+      condensation_mass = 0.0_real64
+      evaporation_mass = 0.0_real64
+      activation_weight = 0.0_real64
+      deactivation_weight = 0.0_real64
    end subroutine lcm_reset_condensation_diagnostics
 
    subroutine lcm_add_condensation_diagnostics(i, j, k, condensation, &
@@ -89,18 +104,42 @@ contains
       real(real64), intent(in) :: condensation, evaporation
       real(real64), intent(in) :: activation, deactivation
 
-      if (.not. allocated(fields%condensation_mass%values)) then
+      if (.not. allocated(condensation_mass)) then
          error stop 'LCM microphysics diagnostics have not been allocated'
       endif
-      if (i < 1 .or. i > size(fields%condensation_mass%values,1) .or. &
-          j < 1 .or. j > size(fields%condensation_mass%values,2) .or. &
-          k < 1 .or. k > size(fields%condensation_mass%values,3)) then
+      if (i < 1 .or. i > size(condensation_mass,1) .or. &
+          j < 1 .or. j > size(condensation_mass,2) .or. &
+          k < 1 .or. k > size(condensation_mass,3)) then
          error stop 'LCM microphysics diagnostic index is outside the local grid'
       endif
-      fields%condensation_mass%values(i,j,k) = fields%condensation_mass%values(i,j,k) + condensation
-      fields%evaporation_mass%values(i,j,k) = fields%evaporation_mass%values(i,j,k) + evaporation
-      fields%activation_weight%values(i,j,k) = fields%activation_weight%values(i,j,k) + activation
-      fields%deactivation_weight%values(i,j,k) = fields%deactivation_weight%values(i,j,k) + deactivation
+      condensation_mass(i,j,k) = condensation_mass(i,j,k) + condensation
+      evaporation_mass(i,j,k) = evaporation_mass(i,j,k) + evaporation
+      activation_weight(i,j,k) = activation_weight(i,j,k) + activation
+      deactivation_weight(i,j,k) = deactivation_weight(i,j,k) + deactivation
    end subroutine lcm_add_condensation_diagnostics
+
+   subroutine lcm_reset_breakup_diagnostics()
+      if (.not. allocated(breakup_number)) then
+         error stop 'LCM breakup diagnostics have not been allocated'
+      endif
+      breakup_number = 0.0_real64
+      breakup_number_profile = 0.0_real64
+   end subroutine lcm_reset_breakup_diagnostics
+
+   subroutine lcm_add_breakup_diagnostics(i, j, k, number)
+      integer, intent(in) :: i, j, k
+      real(real64), intent(in) :: number
+
+      if (.not. allocated(breakup_number)) then
+         error stop 'LCM breakup diagnostics have not been allocated'
+      endif
+      if (i < 1 .or. i > size(breakup_number,1) .or. &
+          j < 1 .or. j > size(breakup_number,2) .or. &
+          k < 1 .or. k > size(breakup_number,3)) then
+         error stop 'LCM breakup diagnostic index is outside the local grid'
+      endif
+      breakup_number(i,j,k) = breakup_number(i,j,k) + number
+      breakup_number_profile(k) = breakup_number_profile(k) + number
+   end subroutine lcm_add_breakup_diagnostics
 
 end module lcm_microphysics_state

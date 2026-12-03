@@ -50,6 +50,7 @@ contains
       particle%density = 18.0_real64
       particle%rimed_mass = 19.0_real64
       particle%freezing_temperature = 20.0_real64
+      particle%cold_fraction = 0.375_real64
       particle%in_surface_area = [21.0_real64, 22.0_real64, 23.0_real64, 24.0_real64]
       particle%aerosol_portions = [0.1_real64, 0.2_real64, 0.3_real64, 0.4_real64]
       particle%cloudy_age = 25.0_real64
@@ -69,6 +70,7 @@ contains
       call assert_true(actual%weight == expected%weight, 'weight')
       call assert_true(actual%id == expected%id, 'id')
       call assert_true(actual%particle_type == expected%particle_type, 'type')
+      call assert_true(actual%cold_fraction == expected%cold_fraction, 'cold fraction')
       call assert_true(all([actual%x, actual%y, actual%z, actual%u, actual%v, actual%w, &
                             actual%u_sgs, actual%v_sgs, actual%w_sgs] == &
                            [expected%x, expected%y, expected%z, expected%u, expected%v, expected%w, &

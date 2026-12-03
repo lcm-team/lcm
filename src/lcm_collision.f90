@@ -1,4 +1,4 @@
-!> Port of SAM micro_coll.f90 lines 1-676, retaining SAM names and layout.
+!> Port of SAM micro_coll.f90 lines 1-1151, retaining SAM names and layout.
 !! Reference commit: d19664a04378bd35552f529326369fc45b297495
 !! Helper bodies will follow micro_collision in the same order as SAM.
 !! Incomplete source port: not included in the build or called by lcm_advance.
@@ -687,4 +687,415 @@ CONTAINS
     ptcl_pair2 = tmp_ptcl_arr(half_n_ptcl+1:)
 
  END SUBROUTINE permutation
+
+ SUBROUTINE determine_collision(m,n,i,j,k,n_particles,coalescence_count,breakup_count,time_step)
+
+    USE iso_fortran_env, ONLY: real64
+    USE lcm_particle_state, ONLY: cell_particles
+    USE lcm_config_state, ONLY: config_state
+    USE lcm_particle_properties, ONLY: lcm_particle_radius
+    USE lcm_grid_state, ONLY: grid_state
+    USE lcm_parallel_state, ONLY: parallel_state
+    USE lcm_random, ONLY: randomu
+    USE lcm_parameters, ONLY: pi, sigma => surface_tension_water
+
+    IMPLICIT NONE
+
+    REAL(real64)                 ::  xn, xm, xsn, xsm, KK_coll, KK_coal, wsn, wsm, rn, rm, &
+                             x_separate, xsn_seeded, xsm_seeded, radius, p_crit, p_crit_lim, &
+                             CKE, St, Sc, DelSSig, W1, W2, ET, Ecoal, x_rand, & !Parameters for determining likelihood of coalescence vs breakup
+                             rmin, rmax, Ds, Dl, Vs, Vl, ecoal_s, &
+                             ecoal_ll, sf_dmin, sf_dmax
+    REAL(real64), EXTERNAL       ::  ecoal_seifert
+    INTEGER              ::  half_n_particles, pcount
+    INTEGER, INTENT(IN)  ::  m, n, i, j, k, n_particles
+    REAL(real64), INTENT(IN) :: time_step
+    INTEGER, INTENT(OUT) :: coalescence_count, breakup_count
+   !  REAL,    INTENT(OUT) ::  p_crit !No longer need to output this, since we've split it up into coalescence_count and breakup_count
+    !B. Ascher 03.06.2025
+!
+!-- Collision is only calculated if one weighting factor is larger than 1 to avoid
+!-- zero weighting factors
+    coalescence_count = 0
+    breakup_count = 0
+    IF ( MAX( cell_particles(i,j,k)%particles(n)%weight, cell_particles(i,j,k)%particles(m)%weight ) .GT. 1_8 ) THEN
+
+!-- Compute mass of superdroplets m and n
+      xn = REAL(cell_particles(i,j,k)%particles(n)%mass_water/cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+      xm = REAL(cell_particles(i,j,k)%particles(m)%mass_water/cell_particles(i,j,k)%particles(m)%weight, KIND=real64)
+!--    Probability that the necessary collisions take place
+       wsn = cell_particles(i,j,k)%particles(n)%w_sedi
+       wsm = cell_particles(i,j,k)%particles(m)%w_sedi
+!
+!--    Radii of droplets n and m
+       rn = lcm_particle_radius(cell_particles(i,j,k)%particles(n), REAL(config_state%rho_aero, KIND=real64))
+       rm = lcm_particle_radius(cell_particles(i,j,k)%particles(m), REAL(config_state%rho_aero, KIND=real64))
+       Ds = 2.0_real64*MIN(rn, rm)
+       Dl = 2.0_real64*MAX(rn, rm)
+       IF (xn .LE. xm) THEN
+         Vs = wsn
+         Vl = wsm
+       ELSE
+         Vs = wsm
+         Vl = wsn
+       ENDIF
+!
+!--    Get collision kernel using coalescence efficiencies from Hall (1980)
+       KK_coll = pi * ( rn + rm )**2 * E_H80(rn,rm) * ABS( wsn - wsm )
+!
+!--    Get collection kernel using coalescence efficiencies from Hall (1980) and
+!--    turbulence enhancement by Ayala et al. (2008) and Grabowski and Wang (2009)
+       ! IF ( epsilon .LT. 1.0E-10 )  THEN
+       !    KK_coal = pi * ( rn + rm )**2 * E_H80(rn,rm) * ABS( wsn - wsm )
+       ! ELSE
+       !    KK_coal = E_H80(rn,rm) * gck(rn,rm,wsn,wsm,diss_LCM(i,j,k),tke_LCM(i,j,k)) * E_turb(rn,rm,diss_LCM(i,j,k))
+       ! ENDIF
+!
+!--    Get collection kernel based on Long (1974)
+       ! IF ( MAX(rn,rm) .LE. 50.0E-6 )  THEN
+       !    KK_coal = 9.44E9 * ( xn**2 + xm**2 ) / rho_liq**2 * 1.0E6 !1.0E6 necessary for conversion to m3/s
+       ! ELSE
+       !    KK_coal = 5.78E3 * ( xn + xm ) / rho_liq
+       ! ENDIF
+!
+!--    Probability of collision (not yet coalescence!)
+       p_crit = MAX( cell_particles(i,j,k)%particles(n)%weight, cell_particles(i,j,k)%particles(m)%weight ) / REAL(grid_state%dV(k), KIND=real64) * KK_coll * time_step
+!
+!--    Collision probability needs to be upscaled if the LSM method is used.
+       IF ( config_state%switch_linear_sampling_collection )  THEN
+          half_n_particles = FLOOR( n_particles / 2.0_real64 )
+          p_crit           = p_crit * n_particles * ( n_particles - 1.0_real64 ) / ( half_n_particles * 2.0_real64 )
+       ENDIF
+
+       IF ( p_crit .GT. randomu(parallel_state%parallel%rank+1) )  THEN
+
+         !Now, need to figure out the probability that colliding droplets coalesce or breakup. Much of this breakup parameterization
+         !is based on McFarquhar (2004), itself based on the studies of Low and List (1982) (referred to as LL82). However,
+         !LL82 only applies for larger droplets. Therefore, we'll use Seifert et al.(2005)'s parameteriation for droplets under 300um,
+         !then smoothly vary into the LL82 coalescence efficiency between 300um and 600um, above which only the LL82 values
+         !will be used
+
+         IF (Ds .lt. 0.1E-3_real64) THEN
+            Ecoal = 1.0_real64
+         ELSEIF (Ds .lt. 0.6E-3_real64) THEN
+
+            ecoal_s = ecoal_seifert(Ds, Dl, Vs, Vl)
+            CALL coll_energy(Ds, Dl, Vs, Vl, CKE, St, Sc, W1, W2, DelSsig)
+
+            ! CKE = (2. * rho_liq * pi / 3.) * (rn**3*rm**3 / (rn**3 + rm**3))*(wsn - wsm)**2 !Collision kinetic energy
+            ! !From LL82 Part I Eq. 3.3. Their equation uses 1/12 rather than 2 because they use diameter rather than radius
+            ! St = pi * sigma * ((2.0*rn)**2 + (2.0*rm)**2) !Total surface energy of the two separate droplets
+            ! !Eq. 4.2 in LL82 Part I
+            ! Sc = pi * sigma * ((2.0*rn)**3 + (2.0*rm)**3)**(2./3.)
+            ! !Eq. 4.3 in LL82 Part I
+            ! DelSsig = St-Sc
+            ! !Eq. 4.1 in LL82 Part I
+            Et = CKE+DelSSig
+            !Eq 4.4 in LL82 Part I
+            IF (Et .lt. 5E-6_real64) THEN
+               ecoal_ll = 0.778_real64*(1+min(rn, rm)/max(rn, rm))**(-2)*EXP(-2.61E6_real64*sigma*Et**2/Sc)
+            ELSE
+               ecoal_ll = 0.0_real64
+            ENDIF
+
+            Ecoal = 0.5_real64*((1+ COS((MAX(Ds, 0.3E-3_real64)-0.3E-3_real64)*pi/0.3E-3_real64))*ecoal_s + (1-COS((MAX(Ds,0.3E-3_real64)-0.3E-3_real64)*pi/(0.3E-3_real64)))*ecoal_ll)
+         ELSE
+            CALL coll_energy(Ds, Dl, Vs, Vl, CKE, St, Sc, W1, W2, DelSsig)
+
+            Et = CKE+DelSSig
+            !Eq 4.4 in LL82 Part I
+            IF (Et .lt. 5E-6_real64) THEN
+               Ecoal = 0.778_real64*(1+min(rn, rm)/max(rn, rm))**(-2)*EXP(-2.61E6_real64*sigma*Et**2/Sc)
+            ELSE
+               Ecoal = 0.0_real64
+            ENDIF
+         ENDIF
+         IF ( p_crit .LE. 1.0_real64 )  THEN
+!
+!--          If a single collision takes place, p_crit must be 1
+            p_crit = 1.0_real64
+         ELSE
+!
+!--          Multiple collisions
+            p_crit = MAX( NINT( p_crit ), 1 )
+!
+!--          Calculate a limiting p_crit that ensures that no more particles are collected than
+!--          available ( MAX(A,B) - p * MIN(A,B) >= 1 <=> p <= ( MAX(A,B) - 1 ) / MIN(A,B) )
+            p_crit_lim = ( MAX( cell_particles(i,j,k)%particles(n)%weight, cell_particles(i,j,k)%particles(m)%weight ) - 1.0_real64 ) &
+                           / MIN( cell_particles(i,j,k)%particles(n)%weight, cell_particles(i,j,k)%particles(m)%weight )
+            p_crit_lim = MAX( FLOOR( p_crit_lim ), 1 )
+!
+!--          p_crit must be the minimum of the limiter and the original value
+            p_crit = MIN( p_crit_lim, p_crit )
+         ENDIF
+
+         DO pcount = 1, NINT(p_crit)
+            x_rand = randomu(parallel_state%parallel%rank+1)
+            IF (.not. (config_state%switch_breakup) .or. x_rand .lt. Ecoal) THEN
+               coalescence_count = coalescence_count + 1
+            ELSE
+               breakup_count = breakup_count + 1
+            ENDIF
+         END DO
+
+      ENDIF
+
+    ENDIF
+
+ END SUBROUTINE determine_collision
+
+ SUBROUTINE update_breakup(n,m,i,j,k)
+   USE iso_fortran_env, ONLY: real64
+   USE lcm_particle_state, ONLY: cell_particles, t_frz => ice_freezing_temperature
+   USE lcm_config_state, ONLY: config_state
+   USE lcm_parameters, ONLY: pi, rho_liq
+   USE lcm_parallel_state, ONLY: parallel_state
+   USE lcm_microphysics_state, ONLY: lcm_add_breakup_diagnostics
+   IMPLICIT NONE
+   INTEGER, INTENT(IN) :: n, m, i, j, k
+   INTEGER             :: incounter
+   INTEGER(KIND=8)     :: s_ind, l_ind, collnum, p, MinN, Mults, Multf
+   REAL(real64) :: Dl, Ds, CKE, W1, W2, St, Sc, DelSsig, &
+           Rf, Rs, Rd, Ff, Fs, Fd, Vs, Vl,       &
+           Ms0, Ml0, Ms1, Ml1, Mf, mn, mm,  &
+           cs, cl, cf, cm, Df, Dp, Minddiff,           &
+           newnum, newmass, newccn, ffl, ffs, ffm
+   REAL(real64), DIMENSION(4) :: in_m, in_s, in_l, in_f, newin !IN mass arrays
+   REAL(real64), DIMENSION(4) :: ps, pl, pf, pm          !CCN proportion arrays
+
+
+   !Figure out the smaller weighting factor
+   collnum = MIN(cell_particles(i,j,k)%particles(n)%weight, cell_particles(i,j,k)%particles(m)%weight)
+
+   !Figure out which index corresponds to the larger particle and which to the smaller particle
+   !For now, only allow a single breakup event per timestep. Might change this later, but for now I worry that particle
+   !properties change too much by the first breakup to make a second one valid. - B.Ascher 11.06.2025
+   mn = cell_particles(i,j,k)%particles(n)%mass_water/REAL(cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+   mm = cell_particles(i,j,k)%particles(m)%mass_water/REAL(cell_particles(i,j,k)%particles(m)%weight, KIND=real64)
+
+   IF (mn .gt. mm) THEN
+      s_ind = m
+      l_ind = n
+      Ms0 = mm
+      Ml0 = mn
+   ELSE
+      s_ind = n
+      l_ind = m
+      Ms0 = mn
+      Ml0 = mm
+   ENDIF
+   Ds = ((6._real64/(pi*rho_liq)*Ms0)**(1._real64/3._real64)) !small particle diameter
+   Dl = ((6._real64/(pi*rho_liq)*Ml0)**(1._real64/3._real64)) !large particle diameter
+   Vs = cell_particles(i,j,k)%particles(s_ind)%w_sedi                                       !small particle fall speed
+   Vl = cell_particles(i,j,k)%particles(l_ind)%w_sedi                                       !large particle fall speed
+   cs = cell_particles(i,j,k)%particles(s_ind)%mass_aero/cell_particles(i,j,k)%particles(s_ind)%weight                  !small particle aerosol mass
+   cl = cell_particles(i,j,k)%particles(l_ind)%mass_aero/cell_particles(i,j,k)%particles(l_ind)%weight                  !large particle aerosol mass
+   in_s = cell_particles(i,j,k)%particles(s_ind)%in_surface_area/cell_particles(i,j,k)%particles(s_ind)%weight !small particle IN surface area
+   in_l = cell_particles(i,j,k)%particles(l_ind)%in_surface_area/cell_particles(i,j,k)%particles(l_ind)%weight !large particle IN surface area
+   ps = cell_particles(i,j,k)%particles(s_ind)%aerosol_portions !small particle aerosol mass fractions
+   pl = cell_particles(i,j,k)%particles(l_ind)%aerosol_portions !large particle aerosol mass fractions
+   ffs = cell_particles(i,j,k)%particles(s_ind)%cold_fraction !small particle cold fraction
+   ffl = cell_particles(i,j,k)%particles(l_ind)%cold_fraction !large particle cold fraction
+
+   CALL coll_energy(Ds, Dl, Vs, Vl, CKE, St, Sc, W1, W2, DelSsig)
+   CALL breakup_fractions(Ds, Dl, CKE, St, Sc, W1, W2, DelSsig, Ff, Fs, Fd, Rf, Rs, Rd)
+   CALL breakup_mcfarquhar(Ds, Dl, Vs, Vl, CKE, St, Sc, W1, W2, DelSsig, Ff, Fs, Fd, Rf, Rs, Rd, Mults, Multf, Ms1, Ml1, Mf)
+   pm = (ps*cs + pl*cl)/SUM(ps*cs + pl*cl) !Aerosol portions of the merged droplet - proportional to the aerosol mass in each colliding droplet
+   ffm = (ffl * Ml0 + ffs * Ms0) / (Ml0 + Ms0)
+   cm = cs + cl
+   in_m = in_s + in_l
+   cs = Ms1/(Ms0 + Ml0)*cm
+   cl = Ml1/(Ms0 + Ml0)*cm
+   cf = Mf/(Ms0 + Ml0)*cm
+   in_s = Ms1/(Ms0 + Ml0)*in_m
+   in_l = Ml1/(Ms0 + Ml0)*in_m
+   in_f = Mf/(Ms0 + Ml0)*in_m
+   Df = (6/(pi*rho_liq)*Mf)**(1._real64/3._real64)
+
+   !breakup_conserve_flag determines whether we proceed along an approach preserving droplet sizes as much as possible,
+   !or whether we follow the De Jong et al. (2023) approach of averaging fragment sizes, leaving the SD with the larger weighting
+   !factor alone, and assigning all droplets within the SD with the smaller weighting factor to the average fragment mass
+   IF (config_state%breakup_conserve_mode .EQ. 1) THEN !First option; try to preserve large and small droplet masses as much as possible
+      MinN = -1 !Index of particle to merge fragments with
+      cell_particles(i,j,k)%particles(l_ind)%mass_water = REAL((Ml0*(cell_particles(i,j,k)%particles(l_ind)%weight-collnum))+ Ml1*collnum, KIND=real64)
+      cell_particles(i,j,k)%particles(l_ind)%aerosol_portions = REAL(pl * (cell_particles(i,j,k)%particles(l_ind)%mass_aero/cell_particles(i,j,k)%particles(l_ind)%weight)*(cell_particles(i,j,k)%particles(l_ind)%weight - collnum) + pm * cl * collnum, KIND=real64)
+      cell_particles(i,j,k)%particles(l_ind)%aerosol_portions = cell_particles(i,j,k)%particles(l_ind)%aerosol_portions/SUM(cell_particles(i,j,k)%particles(l_ind)%aerosol_portions)
+      cell_particles(i,j,k)%particles(l_ind)%mass_aero = REAL((cell_particles(i,j,k)%particles(l_ind)%mass_aero/cell_particles(i,j,k)%particles(l_ind)%weight)*(cell_particles(i,j,k)%particles(l_ind)%weight - collnum) &
+                              + cl*collnum, KIND=real64)
+      cell_particles(i,j,k)%particles(l_ind)%in_surface_area = REAL(&
+      (cell_particles(i,j,k)%particles(l_ind)%in_surface_area/cell_particles(i,j,k)%particles(l_ind)%weight)*(cell_particles(i,j,k)%particles(l_ind)%weight - collnum) &
+      + in_l*collnum, KIND=real64)
+      cell_particles(i,j,k)%particles(l_ind)%cold_fraction = REAL((ffl*Ml0*(cell_particles(i,j,k)%particles(l_ind)%weight - collnum) + ffm*Ml1*collnum)/cell_particles(i,j,k)%particles(l_ind)%mass_water, &
+      kind=real64)
+
+      !Here, set the small particle's mass to be the pre-collision mass times the number of remaining uncollided droplets plus
+      !the post-collision mass times the number of collided small droplets
+
+      IF (Mults .gt. 0) THEN !Filament breakup, where the small droplet survives
+         Minddiff = ABS(Df - (6/(pi*rho_liq)*Ms1)**(1._real64/3._real64)) !Difference between small droplet size and fragment size
+         IF (Multf .gt. 0) THEN
+            DO p = 1, cell_particles(i,j,k)%count
+               Dp = (6/(pi*rho_liq)*cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight)**(1._real64/3._real64)
+               IF (ABS(Dp - Df) .lt. Minddiff .AND. (ABS(Dp-Df) .LT. 0.1E-3_real64) .AND. (cell_particles(i,j,k)%particles(p)%particle_type .gt. 0)) THEN !Condition: merging particle must have a diameter within
+                                                                                 !0.1 mm of the fragment and be the best-matching diameter in the gridbox
+                  Minddiff = ABS(Dp-Df)
+                  MinN = p
+               ENDIF
+            END DO
+         ENDIF
+
+         IF (MinN .gt. 0) THEN !Successfully assigned the fragments to another particle within the gridbox
+            cell_particles(i,j,k)%particles(MinN)%weight = INT(cell_particles(i,j,k)%particles(MinN)%weight + Multf*collnum, KIND=8)
+            ! SAM uses ivar(iFF) here; iFF belongs to the real particle fields.
+            cell_particles(i,j,k)%particles(MinN)%cold_fraction = REAL((cell_particles(i,j,k)%particles(MinN)%mass_water*cell_particles(i,j,k)%particles(MinN)%cold_fraction + ffm*Mf*Multf*collnum) / &
+                                            (cell_particles(i,j,k)%particles(MinN)%mass_water + Mf*Multf*collnum), KIND=real64)
+            cell_particles(i,j,k)%particles(MinN)%mass_water = REAL(cell_particles(i,j,k)%particles(MinN)%mass_water + Mf*Multf*collnum, KIND=real64)
+            cell_particles(i,j,k)%particles(MinN)%aerosol_portions = REAL(cell_particles(i,j,k)%particles(MinN)%aerosol_portions*cell_particles(i,j,k)%particles(MinN)%mass_aero + pm*cf*Multf*collnum, KIND=real64)
+            cell_particles(i,j,k)%particles(MinN)%aerosol_portions = REAL(cell_particles(i,j,k)%particles(MinN)%aerosol_portions/SUM(cell_particles(i,j,k)%particles(MinN)%aerosol_portions), KIND=real64)
+            cell_particles(i,j,k)%particles(MinN)%mass_aero = REAL(cell_particles(i,j,k)%particles(MinN)%mass_aero + cf*Multf*collnum, KIND=real64)
+            cell_particles(i,j,k)%particles(MinN)%in_surface_area = REAL(cell_particles(i,j,k)%particles(MinN)%in_surface_area &
+                                                            + in_f*Multf*collnum, KIND=real64)
+            cell_particles(i,j,k)%particles(s_ind)%mass_water = REAL((Ms0*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum)) + Ms1*collnum, KIND=real64)
+            cell_particles(i,j,k)%particles(s_ind)%cold_fraction =REAL((ffs*Ms0*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum) + ffm*Ms1*collnum) / &
+                                           (Ms0*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum) + Ms1*collnum), KIND=real64)
+            cell_particles(i,j,k)%particles(s_ind)%aerosol_portions = REAL(cell_particles(i,j,k)%particles(s_ind)%aerosol_portions*(cell_particles(i,j,k)%particles(s_ind)%mass_aero/cell_particles(i,j,k)%particles(s_ind)%weight * (cell_particles(i,j,k)%particles(s_ind)%weight - collnum)) &
+                                                + pm*cs*collnum, KIND=real64)
+            cell_particles(i,j,k)%particles(s_ind)%aerosol_portions = REAL(cell_particles(i,j,k)%particles(s_ind)%aerosol_portions/SUM(cell_particles(i,j,k)%particles(s_ind)%aerosol_portions), KIND=real64)
+            cell_particles(i,j,k)%particles(s_ind)%mass_aero = REAL((cell_particles(i,j,k)%particles(s_ind)%mass_aero/cell_particles(i,j,k)%particles(s_ind)%weight)*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum) &
+                                    + cs*collnum, KIND=real64)
+            cell_particles(i,j,k)%particles(s_ind)%in_surface_area = REAL(&
+            (cell_particles(i,j,k)%particles(s_ind)%in_surface_area/cell_particles(i,j,k)%particles(s_ind)%weight)*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum) &
+            +in_s*collnum, KIND=real64)
+         ELSE !In case no appropriate merging particle within the gridbox was found, merge with the small drop remnant
+            cell_particles(i,j,k)%particles(s_ind)%mass_water = REAL((Ms0*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum)) + Ms1*collnum + &
+                                       Mf*Multf*collnum, KIND=real64)
+            cell_particles(i,j,k)%particles(s_ind)%cold_fraction = REAL((ffs*Ms0*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum) + ffm * (Ms1*collnum + Mf*Multf*collnum))&
+                                       /(Ms0*(cell_particles(i,j,k)%particles(s_ind)%weight-collnum) + Ms1*collnum + Mf*Multf*collnum), KIND=real64)
+            cell_particles(i,j,k)%particles(s_ind)%aerosol_portions = REAL(cell_particles(i,j,k)%particles(s_ind)%aerosol_portions*(cell_particles(i,j,k)%particles(s_ind)%mass_aero/cell_particles(i,j,k)%particles(s_ind)%weight)*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum) &
+                                                  + pm*collnum*(cs + cf*Multf), KIND=real64)
+            cell_particles(i,j,k)%particles(s_ind)%aerosol_portions = REAL(cell_particles(i,j,k)%particles(s_ind)%aerosol_portions/SUM(cell_particles(i,j,k)%particles(s_ind)%aerosol_portions), KIND=real64)
+            cell_particles(i,j,k)%particles(s_ind)%mass_aero = REAL((cell_particles(i,j,k)%particles(s_ind)%mass_aero/cell_particles(i,j,k)%particles(s_ind)%weight)*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum) &
+                                    + cs*collnum + cf*Multf*collnum, KIND=real64)
+            cell_particles(i,j,k)%particles(s_ind)%in_surface_area = REAL(&
+            (cell_particles(i,j,k)%particles(s_ind)%in_surface_area/cell_particles(i,j,k)%particles(s_ind)%weight)*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum) &
+            +in_s*collnum + in_f*Multf*collnum, KIND=real64)
+            cell_particles(i,j,k)%particles(s_ind)%weight = INT(cell_particles(i,j,k)%particles(s_ind)%weight + Multf*collnum, KIND=8)
+         ENDIF
+      ELSE !Sheet or disk breakup, where the small droplet is destroyed and turns into another fragment
+
+         cell_particles(i,j,k)%particles(s_ind)%mass_water = REAL(Ms0*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum) + Mf*Multf*collnum, KIND=real64)
+         cell_particles(i,j,k)%particles(s_ind)%cold_fraction = REAL((ffs*Ms0*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum) + ffm*Mf*Multf*collnum) / &
+                                    (Ms0*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum) + Mf*Multf*collnum), KIND=8)
+         cell_particles(i,j,k)%particles(s_ind)%aerosol_portions = REAL(ps*(cell_particles(i,j,k)%particles(s_ind)%mass_aero/cell_particles(i,j,k)%particles(s_ind)%weight)*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum) &
+                                    + pm*cf*Multf*collnum, KIND=real64)
+         cell_particles(i,j,k)%particles(s_ind)%aerosol_portions = REAL(cell_particles(i,j,k)%particles(s_ind)%aerosol_portions/SUM(cell_particles(i,j,k)%particles(s_ind)%aerosol_portions), KIND=real64)
+         cell_particles(i,j,k)%particles(s_ind)%mass_aero = REAL((cell_particles(i,j,k)%particles(s_ind)%mass_aero/cell_particles(i,j,k)%particles(s_ind)%weight)*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum) &
+                                    + cf*Multf*collnum, KIND=real64)
+         cell_particles(i,j,k)%particles(s_ind)%in_surface_area = REAL(&
+         (cell_particles(i,j,k)%particles(s_ind)%in_surface_area/cell_particles(i,j,k)%particles(s_ind)%weight)*(cell_particles(i,j,k)%particles(s_ind)%weight - collnum) &
+         + in_f*Multf*collnum, KIND=real64)
+         cell_particles(i,j,k)%particles(s_ind)%weight = INT(cell_particles(i,j,k)%particles(s_ind)%weight + (Multf-1)*collnum, KIND=8) !-1 because the small droplet was destroyed in the collision
+      ENDIF
+
+   ELSE !Here, follow the De Jong et al. (2023) approach. Say that all of the smaller-weighting factor SD's droplets have fragmented
+      !And reduce the weighting factor of the initially larger-weighting-factor droplet. Incorporate collision-involved droplets in the smaller-weighting factor droplet
+      IF (cell_particles(i,j,k)%particles(n)%weight .LT. cell_particles(i,j,k)%particles(m)%weight) THEN
+         IF (Mults .gt. 0) THEN !Proxy for a filament breakup, since that's the only type of collision in which the small droplet survives
+            cell_particles(i,j,k)%particles(n)%weight = INT(collnum*(Multf+2), KIND=8)
+            cell_particles(i,j,k)%particles(n)%mass_water = REAL(collnum*(Ms1 + Ml1 + Multf*Mf), KIND=real64)
+            cell_particles(i,j,k)%particles(n)%mass_aero = REAL(collnum*(cs + cl + Multf*cf), KIND=real64)
+            cell_particles(i,j,k)%particles(n)%in_surface_area = REAL(collnum*(in_s + in_l + Multf*in_f), KIND=real64)
+            cell_particles(i,j,k)%particles(n)%aerosol_portions = REAL(pm, KIND=real64)
+         ELSE !Sheet or disk breakup
+            cell_particles(i,j,k)%particles(n)%weight = INT(collnum*(Multf+1), KIND=8)
+            cell_particles(i,j,k)%particles(n)%mass_water = REAL(collnum*(Ml1 + Multf*Mf), KIND=real64)
+            cell_particles(i,j,k)%particles(n)%mass_aero = REAL(collnum*(cl + Multf*cf), KIND=real64)
+            cell_particles(i,j,k)%particles(n)%in_surface_area = REAL(collnum*(in_l + Multf*in_f), KIND=real64)
+            cell_particles(i,j,k)%particles(n)%aerosol_portions = REAL(pm, KIND=real64)
+         ENDIF
+         cell_particles(i,j,k)%particles(n)%cold_fraction = ffm
+
+         cell_particles(i,j,k)%particles(m)%mass_water = REAL(mm * (cell_particles(i,j,k)%particles(m)%weight - collnum), KIND=real64)
+         cell_particles(i,j,k)%particles(m)%mass_aero = REAL(cell_particles(i,j,k)%particles(m)%mass_aero/cell_particles(i,j,k)%particles(m)%weight*(cell_particles(i,j,k)%particles(m)%weight - collnum), KIND=real64)
+         cell_particles(i,j,k)%particles(m)%in_surface_area = REAL(cell_particles(i,j,k)%particles(m)%in_surface_area/cell_particles(i,j,k)%particles(m)%weight * &
+                                                      (cell_particles(i,j,k)%particles(m)%weight - collnum), KIND=real64)
+         cell_particles(i,j,k)%particles(m)%weight = INT(cell_particles(i,j,k)%particles(m)%weight - collnum, KIND=8)
+      ELSEIF (cell_particles(i,j,k)%particles(m)%weight .LT. cell_particles(i,j,k)%particles(n)%weight) THEN
+         IF (Mults .gt. 0) THEN !Filament breakup, where the small droplet survives
+            cell_particles(i,j,k)%particles(m)%weight = INT(collnum*(Multf+2), KIND=8)
+            cell_particles(i,j,k)%particles(m)%mass_water = REAL(collnum*(Ms1 + Ml1 + Multf*Mf), KIND=real64)
+            cell_particles(i,j,k)%particles(m)%mass_aero = REAL(collnum*(cs + cl + Multf*cf), KIND=real64)
+            cell_particles(i,j,k)%particles(m)%in_surface_area = REAL(collnum*(in_s + in_l + Multf*in_f), KIND=real64)
+            cell_particles(i,j,k)%particles(m)%aerosol_portions = REAL(pm, KIND=real64)
+         ELSE !Sheet or disk breakup
+            cell_particles(i,j,k)%particles(m)%weight = INT(collnum*(Multf+1), KIND=8)
+            cell_particles(i,j,k)%particles(m)%mass_water = REAL(collnum*(Ml1 + Multf*Mf), KIND=real64)
+            cell_particles(i,j,k)%particles(m)%mass_aero = REAL(collnum*(cl + Multf*cf), KIND=real64)
+            cell_particles(i,j,k)%particles(m)%in_surface_area = REAL(collnum*(in_l + Multf*in_f), KIND=real64)
+            cell_particles(i,j,k)%particles(m)%aerosol_portions = REAL(pm, KIND=real64)
+         ENDIF
+         cell_particles(i,j,k)%particles(m)%cold_fraction = ffm
+
+         cell_particles(i,j,k)%particles(n)%mass_water = REAL(mn * (cell_particles(i,j,k)%particles(n)%weight - collnum), KIND=real64)
+         cell_particles(i,j,k)%particles(n)%mass_aero = REAL(cell_particles(i,j,k)%particles(n)%mass_aero/cell_particles(i,j,k)%particles(n)%weight*(cell_particles(i,j,k)%particles(n)%weight - collnum), KIND=real64)
+         cell_particles(i,j,k)%particles(n)%in_surface_area = REAL(cell_particles(i,j,k)%particles(n)%in_surface_area/cell_particles(i,j,k)%particles(n)%weight * &
+                                                      (cell_particles(i,j,k)%particles(n)%weight - collnum), real64)
+         cell_particles(i,j,k)%particles(n)%weight = INT(cell_particles(i,j,k)%particles(n)%weight - collnum, KIND=8)
+      ELSE !Particles have equal weighting factor; in this case, spread the fragmentation equally among them
+        !No droplets left unaffected - therefore, new mass is simply the mass of the new large, small, and fragment droplets
+         IF (Mults > 0)THEN !Filament collision, where the small droplet survives
+               newmass = collnum*(Ms1 + Ml1 + Mf*Multf)
+               newccn = collnum*(cs + cl + Multf*cf)
+               newin = collnum*(in_s + in_l + Multf*in_f)
+               newnum = collnum*(Multf+2)
+         ELSE
+               newmass = collnum*(Ml1 + Mf*Multf)
+               newccn = collnum*(cl + Multf*cf)
+               newin = collnum*(in_l + Multf*in_f)
+               newnum = collnum*(Multf+1)
+         ENDIF
+         cell_particles(i,j,k)%particles(n)%weight = floor(newnum / 2._real64, KIND=8)
+         cell_particles(i,j,k)%particles(m)%weight = INT(newnum - cell_particles(i,j,k)%particles(n)%weight, KIND=8)
+         cell_particles(i,j,k)%particles(n)%mass_water = REAL(newmass/newnum * cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+         cell_particles(i,j,k)%particles(m)%mass_water = REAL(newmass/newnum * cell_particles(i,j,k)%particles(m)%weight, KINd=real64)
+         cell_particles(i,j,k)%particles(n)%mass_aero = REAL(newccn/newnum*cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+         cell_particles(i,j,k)%particles(m)%mass_aero = REAL(newccn/newnum*cell_particles(i,j,k)%particles(m)%weight, KIND=real64)
+         cell_particles(i,j,k)%particles(n)%in_surface_area = REAL(newin/newnum*cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+         cell_particles(i,j,k)%particles(m)%in_surface_area = REAL(newin/newnum*cell_particles(i,j,k)%particles(m)%weight, KIND=real64)
+         cell_particles(i,j,k)%particles(n)%aerosol_portions = REAL(pm, KIND=real64)
+         cell_particles(i,j,k)%particles(m)%aerosol_portions = REAL(pm, KIND=real64)
+         cell_particles(i,j,k)%particles(n)%cold_fraction = ffm
+         cell_particles(i,j,k)%particles(m)%cold_fraction = ffm
+      ENDIF
+   ENDIF
+
+   !Update IN and freezing temperature information
+   IF(.not. config_state%flag_escapein) THEN !B.Ascher 15.05.2026 - Disable this for ESCAPE sims currently, since they don't use IN mass and it's misleading
+      !Update IN and freezing temperature information
+      IF (sum(cell_particles(i,j,k)%particles(n)%in_surface_area) .GT. 0.0_real64) THEN
+         cell_particles(i,j,k)%particles(n)%particle_type = 2
+         DO incounter = 1, 4
+            cell_particles(i,j,k)%particles(n)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(n)%freezing_temperature, t_frz(incounter, cell_particles(i,j,k)%particles(n)%in_surface_area(incounter)/cell_particles(i,j,k)%particles(n)%weight, parallel_state%parallel%rank+1))
+         END DO
+      ENDIF
+      IF (sum(cell_particles(i,j,k)%particles(m)%in_surface_area) .GT. 0.0_real64) THEN
+         cell_particles(i,j,k)%particles(m)%particle_type = 2
+         DO incounter = 1, 4
+            cell_particles(i,j,k)%particles(m)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(m)%freezing_temperature, t_frz(incounter, cell_particles(i,j,k)%particles(m)%in_surface_area(incounter)/cell_particles(i,j,k)%particles(m)%weight, parallel_state%parallel%rank+1))
+         END DO
+      ENDIF
+
+      IF ((config_state%breakup_conserve_mode .eq. 1) .and. (MinN .gt. 0)) THEN
+         IF (sum(cell_particles(i,j,k)%particles(MinN)%in_surface_area) .GT. 0.0_real64) THEN
+            cell_particles(i,j,k)%particles(MinN)%particle_type = 2
+            DO incounter = 1, 4
+               cell_particles(i,j,k)%particles(MinN)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(MinN)%freezing_temperature, t_frz(incounter, cell_particles(i,j,k)%particles(MinN)%in_surface_area(incounter)/cell_particles(i,j,k)%particles(MinN)%weight, parallel_state%parallel%rank+1))
+            END DO
+         ENDIF
+      ENDIF
+   ENDIF
+
+   CALL lcm_add_breakup_diagnostics(i,j,k,REAL(collnum * Multf, KIND=real64))
+
+ END SUBROUTINE update_breakup
 END MODULE lcm_collision
