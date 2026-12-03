@@ -1378,6 +1378,7 @@ contains
          liquid_no_in
       cell_particles(i,j,k)%particles(n)%in_surface_area = 0.0_real64
       cell_particles(i,j,k)%particles(n)%freezing_temperature = 233.15_real64
+      cell_particles(i,j,k)%particles(n)%cold_fraction = 0.0_real64
    end subroutine set_particle_aerosol_state
 
    subroutine initialize_equilibrium_liquid_state(i, j, k)
