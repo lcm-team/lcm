@@ -6,7 +6,7 @@ module minimal_les_host
    use iso_fortran_env, only: real64
    use lcm_exchange_directions, only: lcm_exchange_x_phase, &
                                       lcm_exchange_y_phase
-   use lcm_host_interface, only: lcm_set_field, &
+   use lcm_host_interface, only: host_fields, lcm_set_field, lcm_set_thermodynamic_history, &
                                  lcm_config_t, lcm_grid_t, lcm_init_config, &
                                  lcm_init_grid, lcm_initialize, &
                                  lcm_set_config, lcm_set_grid
@@ -103,14 +103,16 @@ contains
    end subroutine setup_minimal_les_host
 
    subroutine supply_minimal_host_fields()
-      call lcm_set_field("u", minimal_host_u)
-      call lcm_set_field("v", minimal_host_v)
-      call lcm_set_field("w", minimal_host_w)
-      call lcm_set_field("static_energy", minimal_host_static_energy)
-      call lcm_set_field("temperature", minimal_host_temperature)
-      call lcm_set_field("qv", minimal_host_qv)
-      call lcm_set_field("pressure", reshape(minimal_host_pressure, [size(minimal_host_pressure),1,1]))
-      call lcm_set_field("density", reshape(minimal_host_density, [size(minimal_host_density),1,1]))
+      call lcm_set_field(host_fields%u, minimal_host_u)
+      call lcm_set_field(host_fields%v, minimal_host_v)
+      call lcm_set_field(host_fields%w, minimal_host_w)
+      call lcm_set_field(host_fields%static_energy, minimal_host_static_energy)
+      call lcm_set_field(host_fields%qv, minimal_host_qv)
+      call lcm_set_field(host_fields%pressure, reshape(minimal_host_pressure, [1,1,size(minimal_host_pressure)]))
+      call lcm_set_field(host_fields%density, reshape(minimal_host_density, [1,1,size(minimal_host_density)]))
+      call lcm_set_thermodynamic_history(minimal_host_temperature, &
+         spread(spread(minimal_host_pressure, 1, minimal_host_ny_local), 1, minimal_host_nx_local), &
+         minimal_host_qv)
    end subroutine supply_minimal_host_fields
 
    !> Run the particle transport stages used by integration fixtures,

@@ -17,10 +17,10 @@ module lcm_diffusional_growth
                              surface_tension_water, latent_heat_condensation, &
                              alpha_mordy, r_act
    use lcm_config_state, only: config_state
-   use lcm_field_state, only: field_state
+   use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
    use lcm_microphysics_state, only: lcm_get_cell_mean_history, &
-      lcm_save_cell_mean_history, lcm_reset_condensation_diagnostics, &
+      lcm_reset_condensation_diagnostics, &
       lcm_add_condensation_diagnostics
    use lcm_particle_state, only: cell_particles, &
                                  particle_aerosol_radius, particle_bfactor, &
@@ -81,19 +81,16 @@ contains
       real(real64) :: alpha_factor
 
       count = cell_particles(i,j,k)%count
-      if (count == 0) then
-         call lcm_save_cell_mean_history(i, j, k)
-         return
-      endif
+      if (count == 0) return
 
       temperature = cell_tabs_lcm(i, j, k)
-      pressure = field_state%pressure(k,1,1)
-      air_density = field_state%density(k,1,1)
+      pressure = host_fields%pressure%values(1,1,k)
+      air_density = host_fields%density%values(1,1,k)
       ! Legacy hosts use the density profile for both purposes. A host supplying
       ! moist-air density can attach dry-air density separately for mixing ratios.
       dry_air_density = air_density
-      if (field_state%dry_air_density_is_set) then
-         dry_air_density = field_state%dry_air_density(i,j,k)
+      if (allocated(host_fields%dry_air_density%values)) then
+         dry_air_density = host_fields%dry_air_density%values(i,j,k)
       endif
       cell_volume = real(grid_state%dV(k), real64)
       call get_growth_coefficients(temperature, pressure, thermal_conductivity, &
@@ -127,7 +124,6 @@ contains
             thermal_conductivity, vapor_diffusivity)
       endif
 
-      call lcm_save_cell_mean_history(i, j, k)
    end subroutine micro_condensation_cell
 
    !> Apply cell-mean supersaturation depletion and growth for non-LEM mode.
@@ -168,7 +164,7 @@ contains
          pre_liq = a_liq_pre * 4.0_real64 * pi * c_liq_pre / &
                    (qsatw_pre * dry_air_density * cell_volume)
          tau = 1.0_real64 / (pre_liq * dsd_liq)
-         eta_dyn = field_state%qv(i,j,k) - qsatw_liquid(temperature, pressure)
+         eta_dyn = host_fields%qv%values(i,j,k) - qsatw_liquid(temperature, pressure)
          eta_last = previous_qv - qsatw_liquid(previous_temperature, previous_pressure)
          forcing = (eta_dyn - eta_last) / time_step
          mean_absolute_supersaturation = mean_supersaturation( &

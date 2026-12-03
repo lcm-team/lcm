@@ -6,7 +6,7 @@
 module lcm_initialization_state
    use iso_fortran_env, only: int64
    use lcm_config_state, only: config_is_set, config_state
-   use lcm_field_state, only: field_state
+   use lcm_host_fields, only: host_fields
    use lcm_microphysics_state, only: lcm_initialize_microphysics_state
    use lcm_grid_state, only: grid_state
    use lcm_particle_state, only: lcm_allocate_particle_cells, &
@@ -98,16 +98,14 @@ contains
    end subroutine validate_runtime_configuration_inputs
 
    subroutine validate_initialization_fields()
-      call require_supplied_field(field_state%u_is_set, "u")
-      call require_supplied_field(field_state%v_is_set, "v")
-      call require_supplied_field(field_state%w_is_set, "w")
-      call require_supplied_field(field_state%static_energy_is_set, &
+      call require_supplied_field(allocated(host_fields%u%values), "u")
+      call require_supplied_field(allocated(host_fields%v%values), "v")
+      call require_supplied_field(allocated(host_fields%w%values), "w")
+      call require_supplied_field(allocated(host_fields%static_energy%values), &
                                   "static_energy")
-      call require_supplied_field(field_state%temperature_is_set, &
-                                  "temperature")
-      call require_supplied_field(field_state%qv_is_set, "qv")
-      call require_supplied_field(field_state%pressure_is_set, "pressure")
-      call require_supplied_field(field_state%density_is_set, "density")
+      call require_supplied_field(allocated(host_fields%qv%values), "qv")
+      call require_supplied_field(allocated(host_fields%pressure%values), "pressure")
+      call require_supplied_field(allocated(host_fields%density%values), "density")
    end subroutine validate_initialization_fields
 
    subroutine require_supplied_field(is_supplied, field_name)

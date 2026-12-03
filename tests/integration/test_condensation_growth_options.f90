@@ -194,7 +194,12 @@ contains
       call lcm_add_particle(1, 1, 1, particle)
 
       call supply_minimal_host_fields()
-      if (use_transported_history) call lcm_set_thermodynamic_history(history_temperature, history_pressure, history_qv)
+      if (.not. use_transported_history) then
+         history_temperature = test_temperature
+         history_pressure = minimal_host_pressure(1)
+         history_qv = minimal_host_qv
+      endif
+      call lcm_set_thermodynamic_history(history_temperature, history_pressure, history_qv)
       call lcm_apply_diffusional_growth(0.5_real64, minimal_host_config%nstep_lcm_init + 1)
       mass_after = cell_particles(1,1,1)%particles(1)%mass_water
    end function run_growth_case

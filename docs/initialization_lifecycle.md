@@ -8,12 +8,14 @@ The simplest host call order is:
 ```fortran
 call lcm_set_config(...)
 call lcm_set_grid(...)
-call lcm_set_field("temperature", temperature)
+call lcm_set_field(host_fields%static_energy, static_energy)
 ! Supply each remaining input through its own lcm_set_field call.
+call lcm_set_thermodynamic_history(previous_temperature, previous_pressure, previous_qv)
 call lcm_initialize()
 ! Before every advance, copy the current host fields again.
-call lcm_set_field("temperature", temperature)
+call lcm_set_field(host_fields%static_energy, static_energy)
 ! Supply each remaining input through its own lcm_set_field call.
+call lcm_set_thermodynamic_history(advected_temperature, advected_pressure, advected_qv)
 call lcm_advance(dt)
 ```
 
@@ -27,44 +29,90 @@ call lcm_set_grid(...)
 call lcm_configure_runtime()
 
 ! later, after the host has computed/provided atmospheric fields
-call lcm_set_field("temperature", temperature)
+call lcm_set_field(host_fields%static_energy, static_energy)
 ! Supply each remaining input through its own lcm_set_field call.
+call lcm_set_thermodynamic_history(previous_temperature, previous_pressure, previous_qv)
 call lcm_initialize()
 ! Before every advance, copy the current host fields again.
-call lcm_set_field("temperature", temperature)
+call lcm_set_field(host_fields%static_energy, static_energy)
 ! Supply each remaining input through its own lcm_set_field call.
+call lcm_set_thermodynamic_history(advected_temperature, advected_pressure, advected_qv)
 call lcm_advance(dt)
 ```
 
-The `lcm_set_field(name, values)` call copies one field at a time; LCM does not retain
+The `lcm_set_field(variable, values)` call copies one field at a time; LCM does not retain
 host pointers. Host arrays need no `TARGET` attribute and may be temporary or
 noncontiguous sections. Updating one field leaves all other fields unchanged.
-If used, call `lcm_set_thermodynamic_history` with the transported history and
-`lcm_set_lem_environment` with the current SGS inputs before each advance too.
+Non-LEM growth requires `lcm_set_thermodynamic_history` before initialization and
+each advance, with the transported previous temperature (K), pressure (Pa), and
+vapor mixing ratio. There is no local-history fallback. Current temperature is
+derived from dry static energy, so it is not a separate atmospheric input.
+For LEM, supply `lcm_set_lem_environment` with the current SGS inputs.
 These setters replace the former `lcm_attach_*` APIs; existing host adapters
 must replace attachment at initialization and explicitly send updates each step.
 Units, velocity staggering and physical local-domain shapes are unchanged.
 
 All atmospheric input arrays in LCM use rank-3 storage. Volume fields use
 `(nx,ny,nz)`, with the extra face retained on each staggered velocity axis.
-Vertical profiles (`pressure`, `density`) use `(nz,1,1)`: the first index is
-height and the other two indices are singleton storage dimensions. LCM reads
-these as `field_state%pressure(k,1,1)` and `field_state%density(k,1,1)`.
+Vertical profiles (`pressure`, `density`) use `(1,1,nz)`: the third index is
+height and the first two indices are singleton storage dimensions. LCM reads
+these as `host_fields%pressure%values(1,1,k)` and `host_fields%density%values(1,1,k)`.
 The public setter accepts only 3D arrays. The host explicitly reshapes any
 1D profile before supplying it:
 
 ```fortran
 ! Host pressure has shape (nz).
-call lcm_set_field("pressure", reshape(pressure, [nz,1,1]))
+call lcm_set_field(host_fields%pressure, reshape(pressure, [1,1,nz]))
 ```
 
-A zero-sized second or third dimension would contain no values and is rejected.
+A zero-sized storage dimension would contain no values and is rejected.
 Output dimensions must describe the physical field, rather than its storage
 rank: pressure and density remain vertical profiles, with only `z` (and `time`
-when recorded over time). A writer should use `pressure(:,1,1)` for that profile;
+when recorded over time). A writer should use `variable%values(1,1,:)` for that profile;
 it must not interpret the singleton storage axes as horizontal coordinates.
-The planned metadata structure must retain this distinction. This change does
-not modify any output-file schema or implement the writer from PR #88.
+The `lcm_var_t` structure stores `values`, `var_name`, `long_name`, `units`,
+`dimensions` and `expected_shape`. `lcm_host_fields_t` groups these variables. For example:
+
+```fortran
+host_fields%static_energy%values
+host_fields%static_energy%units
+host_fields%pressure%values(1,1,:)
+host_fields%pressure%dimensions ! ["", "", "z"] (padded character strings)
+```
+
+Descriptive metadata is initialized with the container; grid setup supplies the
+expected sizes. `lcm_set_field` copies only the values.
+Hosts import `host_fields` and `lcm_set_field` from `lcm_host_interface` and pass
+members directly, for example `call lcm_set_field(host_fields%u, host_u)`.
+There is no field-name lookup or case selection. The container is writable so
+these members can be passed as destinations; hosts should use the setter to
+preserve shape checks and keep metadata unchanged. Values are independently
+allocated copies, not aliases of host memory.
+
+`lcm_set_grid` configures each atmospheric variable's `expected_shape` once,
+including face staggering and `(1,1,nz)` profiles. It does not allocate values,
+so optional inputs remain absent until supplied. Each setter call only checks
+the input shape against `expected_shape`, and allocates on its first copy.
+Unconfigured sizes default to `-1`, so the same comparison rejects them too.
+Later updates cannot resize the array. The setter does not interpret dimension names; they are descriptive output metadata.
+
+For an additional variable outside the atmospheric container, define its
+expected shape during setup, then use the same setter:
+
+```fortran
+surface%expected_shape = [nx,ny,1]
+call lcm_set_field(surface, host_surface)
+```
+
+Do not change `expected_shape` during field updates or reallocate `values`
+directly; the setter manages its storage.
+An unallocated `values` array means the input has not been supplied. There is no
+separate datatype or readiness flag. Writers take dimension names from the
+nonempty entries of `dimensions` and lengths from the matching axes of `values`.
+Velocity face-coordinate names are `x_face`, `y_face` and `z_face`; volume fields
+use `x`, `y`, `z`. A horizontal surface variable can use `x`, `y`, an empty
+third name, and `(nx,ny,1)` storage, using the same `lcm_var_t`.
+This change does not modify output files or implement the writer from PR #88.
 
 `lcm_configure_runtime` only validates config and grid state.
 `lcm_initialize` validates supplied atmospheric fields, allocates LCM-owned
@@ -161,4 +209,4 @@ The following pieces are intentionally left to focused follow-up work:
 - restart initialization and output/restart file design
 - diagnostics and feedback accumulator initialization
 - MPI particle exchange buffers and particle communication topology
-- replacement of legacy atmospheric working arrays with `lcm_field_state`
+- replacement of legacy atmospheric working arrays with `lcm_host_fields`
