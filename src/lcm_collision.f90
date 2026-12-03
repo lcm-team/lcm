@@ -1,4 +1,4 @@
-!> Port of SAM micro_coll.f90 lines 1-628, retaining SAM names and layout.
+!> Port of SAM micro_coll.f90 lines 1-676, retaining SAM names and layout.
 !! Reference commit: d19664a04378bd35552f529326369fc45b297495
 !! Helper bodies will follow micro_collision in the same order as SAM.
 !! Incomplete source port: not included in the build or called by lcm_advance.
@@ -638,4 +638,53 @@ CONTAINS
     IF ( E_turb < 1.0_real64 )  E_turb = 1.0_real64
 
  END FUNCTION E_turb
+
+ SUBROUTINE permutation( i_cell, j_cell, k_cell, odd_switch, n_ptcl, &
+                         half_n_ptcl, ptcl_pair1, ptcl_pair2, smallest_radius )
+
+    USE iso_fortran_env, ONLY: real64
+    USE lcm_particle_state, ONLY: cell_particles
+    USE lcm_parallel_state, ONLY: parallel_state
+    USE lcm_random, ONLY: randomu
+
+    IMPLICIT NONE
+
+    REAL(real64) :: mm, smallest_radius
+    INTEGER :: half_n_ptcl, temp, k, m, n_ptcl, i
+    INTEGER, INTENT(IN) :: i_cell, j_cell, k_cell
+    LOGICAL :: odd_switch
+
+    INTEGER, DIMENSION(n_ptcl)      :: tmp_ptcl_arr
+    INTEGER, DIMENSION(half_n_ptcl) :: ptcl_pair1, ptcl_pair2
+!
+!-- Store particle indices to array. If there is an odd number of particles per
+!-- grid box, replace the smallest particle index with the last particle index,
+    k = 1
+    DO i = 1, n_ptcl
+       tmp_ptcl_arr(k) = i
+       IF ( odd_switch )  THEN
+          IF( cell_particles(i_cell,j_cell,k_cell)%particles(i)%mass_water / &
+              cell_particles(i_cell,j_cell,k_cell)%particles(i)%weight .EQ. smallest_radius ) THEN
+             tmp_ptcl_arr(k) = cell_particles(i_cell,j_cell,k_cell)%count
+          ENDIF
+       ENDIF
+       k = k + 1
+    ENDDO
+!
+!-- Using a random generator, the order of perticles are permutated.
+    DO i = 2, n_ptcl
+       mm = randomu(parallel_state%parallel%rank+1)
+       m  = 1 + FLOOR( (n_ptcl-1) * mm )
+       IF ( m .NE. i )  THEN
+          temp            = tmp_ptcl_arr(m)
+          tmp_ptcl_arr(m) = tmp_ptcl_arr(i)
+          tmp_ptcl_arr(i) = temp
+       ENDIF
+    ENDDO
+!
+!-- The particles are divided into two arrays of the same length.
+    ptcl_pair1 = tmp_ptcl_arr(:half_n_ptcl)
+    ptcl_pair2 = tmp_ptcl_arr(half_n_ptcl+1:)
+
+ END SUBROUTINE permutation
 END MODULE lcm_collision
