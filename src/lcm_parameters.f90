@@ -14,6 +14,7 @@ module lcm_parameters
    public :: fac_cond
    public :: molecular_weight_water
    public :: rho_liq
+   public :: rho_ice
    public :: rv
    public :: surface_tension_water
    public :: gravity
@@ -36,6 +37,7 @@ module lcm_parameters
       latent_heat_condensation / specific_heat_dry_air
    real(real64), parameter :: molecular_weight_water = 18.0_real64
    real(real64), parameter :: rho_liq = 1000.0_real64
+   real(real64), parameter :: rho_ice = 916.7_real64
    real(real64), parameter :: rv = 461.0_real64
    real(real64), parameter :: surface_tension_water = 0.0728_real64
    real(real64), parameter :: gravity = 9.81_real64
