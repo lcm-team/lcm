@@ -1,4 +1,4 @@
-!> Port of SAM micro_coll.f90 lines 1-1470, retaining SAM names and layout.
+!> Port of SAM micro_coll.f90 lines 1-1740, retaining SAM names and layout.
 !! Reference commit: d19664a04378bd35552f529326369fc45b297495
 !! Helper bodies will follow micro_collision in the same order as SAM.
 !! Incomplete source port: not included in the build or called by lcm_advance.
@@ -1378,4 +1378,274 @@ CONTAINS
    ENDIF
 
  END SUBROUTINE determine_icecoll
+
+ SUBROUTINE update_icebreak_phillips(n,m,i,j,k)
+   USE iso_fortran_env, ONLY: real64
+   USE lcm_particle_state, ONLY: cell_particles, tabs_LCM => cell_tabs_lcm, &
+                                ERFI => inverse_error_function_approx
+   USE lcm_random, ONLY: randomu
+   USE lcm_parallel_state, ONLY: parallel_state
+   USE lcm_parameters, ONLY: pi, rho_ice
+   USE lcm_microphysics_state, ONLY: icebreak_number, icebrk_prof
+
+   IMPLICIT NONE
+
+   INTEGER, INTENT(IN) :: i,j,k,n,m
+   INTEGER(KIND=8)     :: j_int, k_int, MinN, p, Nmax,            &
+                          frag_ind, collnum, Nfrag, counter=0
+   REAL(real64)                :: C, Ds, Dl, Vs, Vl, rimefrac_s, rimefrac_l, &
+                          dd, deq, alpha, Am, a0, K0,     &
+                          colldiam, T0, gamma, psi, zeta,      &
+                          fragmass, efactor
+   REAL(real64)           mindiff, fragradius, phi,              &
+                          oldaaxis, remaaxis, oldcaxis, remcaxis, &
+                          oldmass, remmass, oldvolume, remvolume, &
+                          oldrho, remrho, newaaxis, newcaxis,     &
+                          newmass, newvolume, newrho, oldrime,    &
+                          remrime, newrime, fragrime, fragphi,    &
+                          x_rand, ierf_dummy, realnfrag
+   INTEGER             :: colltype !For now, unused as parameterization only considers "Mode 1" collisions
+
+   REAL(KIND=8)        :: mm, mn
+
+   !-- Ice collisional breakup as parameterized by Phillips et al. (2017) with modifications by Grzegorcyk et al. (2023) for graupel-dendrite collisions
+
+   !Ds and Dl are the diameters of the smaller and larger, respectively
+   !Vs and Vl are the fall speeds of the smaller and larger ice particles, respectively
+   !rimefrac_s and rimefrac_l are the rime mass fractions of the smaller and larger ice particles, respectively
+   !mm, mn are the masses per particle of SDs m and n, respectively
+   !dd is the maximum dimension of the smaller particle
+   !colldiam is similar to dd, but forced to be within the bounds of each collision class
+   !deq is the spherical equivalent diameter of the smaller particle
+   !alpha is the spherical equivalent surface area of the smaller particle
+   !C is the kinetic energy required to break each fragment
+   !Am is the surface density of breakable fragments
+   !a0 is a threshold surface density
+   !K0 is the collisional kinetic energy (Eq. 1)
+   !T is the current grid point temperature
+   !T0 is a threshold temperature (in K)
+   !Nmax is the maximum number of fragments each collision type can produce
+   !psi is a coefficient on the C term to correct for sublimation effects in observations
+   !zeta is the fraction of the smaller particle's mass contained in each fragment
+   !gamma is an exponential factor relating the ratio of collision kinetic energy to C to the number of fragments
+   !realnfrag is the number of fragments produced by each collision (can be much less than 1)
+   !Nfrag is the actual number of fragments per collision used in update of particle prroperties. It is rounded to the nearest integer
+   !fragmass is the mass of each fragment
+   !frag_ind is the index of the fragmenting particle
+   !efactor is the term inside the exponential in Eq. 13 (separated here to reduce risk of typos)
+
+   collnum = MIN(cell_particles(i,j,k)%particles(n)%weight, cell_particles(i,j,k)%particles(m)%weight)
+
+   mn = cell_particles(i,j,k)%particles(n)%mass_water/REAL(cell_particles(i,j,k)%particles(n)%weight, KIND=8)
+   mm = cell_particles(i,j,k)%particles(m)%mass_water/REAL(cell_particles(i,j,k)%particles(m)%weight, KIND=8)
+
+   IF (cell_particles(i,j,k)%particles(n)%axis_a .gt. cell_particles(i,j,k)%particles(m)%axis_a) THEN
+      j_int = n !Larger particle
+      k_int = m !smaller
+   ELSE
+      j_int = m
+      k_int = n
+   ENDIF
+
+   vs = cell_particles(i,j,k)%particles(k_int)%w_sedi
+   vl = cell_particles(i,j,k)%particles(j_int)%w_sedi
+
+   rimefrac_s = cell_particles(i,j,k)%particles(k_int)%rimed_mass/cell_particles(i,j,k)%particles(k_int)%mass_water
+   rimefrac_l = cell_particles(i,j,k)%particles(j_int)%rimed_mass/cell_particles(i,j,k)%particles(j_int)%mass_water
+
+   dd = 2.0_real64*cell_particles(i,j,k)%particles(k_int)%axis_a !Currently, this parameterization is only specified for planar crystals, not columnar ones
+   deq = 2*(cell_particles(i,j,k)%particles(k_int)%axis_a**2 * cell_particles(i,j,k)%particles(k_int)%axis_c)**(1._real64/3._real64)
+   alpha = pi*deq**2
+   K0 = 0.5_real64*((mn*mm)/(mn+mm))*(vs - vl)**2 !Though we're mixing up m,n, and s and l, it doesn't matter in this equation
+
+!-- Now, figure out which case of collision we need to simulate
+
+   IF ((rimefrac_s .ge. 0.5_real64) .and. (rimefrac_l .ge. 0.5_real64) .and. (dd .lt. 5.0E-3_real64)) THEN !Collision between graupel (0.5mm to 0.5cm) and hail
+      colldiam = MAX(dd, 5.0E-4_real64) !If dd is less than 0.5mm, set it to 0.5mm
+      a0 = (3.78E4_real64)*(1._real64 + (0.0079_real64/(dd**1.5_real64)))
+      T0 = -15._real64+273.16_real64
+      !psi = 3.5E-3 !Psi is included in the Phillips et al. (2017) parameterization in an attempt to account for boosting of fragment number concentrations by sublimation.
+      !However, Grzegorczyk et al. (2023) clearly showed that sublimation is not necessary for large fragment numbers, and do not use a psi factor in their parameterizations.
+      psi = 1.0_real64
+      C = (6.3E6_real64)*psi
+      Am = a0/3._real64 + MAX(2._real64*a0/3._real64 - (a0/9._real64)*ABS(tabs_lcm(i,j,k) - T0), 0._real64)
+      gamma = 0.3_real64
+      zeta = 1.0E-3_real64
+      fragphi = 1.0_real64 !Aspect ratio of fragments
+      Nmax = 100
+      IF ((tabs_LCM(i,j,k) .gt. 256.16_real64) .and. (tabs_LCM(i,j,k) .lt. 260.16_real64)) THEN !Use Grzegorczyk et al. (2023) parameterization around -15C
+         zeta = 0.0_real64
+         C = 9.7E5_real64
+         Am = 1.6E6_real64
+         gamma = 0.55_real64
+         x_rand     = randomu(parallel_state%parallel%rank+1)
+         ierf_dummy = MIN( MAX( ERFI( 2.0_real64 * x_rand - 1.0_real64 ), -2.0_real64 ), 2.0_real64 )
+         fragradius = 0.5E-6_real64*EXP(2.0_real64*SQRT(2.0_real64)*0.69_real64 * ierf_dummy + 4.86_real64) !Exponential fit parameters to Eq. 4 in Grzegorczyk et al. (2023) for graupel with dendrites
+         fragphi = 0.7_real64
+         Nmax = 500
+      ENDIF
+      frag_ind = k_int
+   ELSEIF ((rimefrac_s .ge. 0.5_real64) .and. (rimefrac_l .ge. 0.5_real64) .and. (dd .ge. 5.0E-3_real64)) THEN !Collision between hail particles (>0.5 cm)
+      a0 = 4.35E5_real64
+      T0 = -15+273.16_real64
+      C = 3.31E5_real64
+      Am = a0/3._real64 + MAX(2._real64*a0/3._real64 - (a0/9._real64)*ABS(tabs_lcm(i,j,k) - T0), 0._real64)
+      gamma = 0.54_real64
+      fragphi = 1.0_real64
+      zeta = 1.0E-6_real64
+      Nmax = 1000
+      frag_ind = k_int
+   ELSEIF ((rimefrac_s .lt. 0.5_real64) .and. (cell_particles(i,j,k)%particles(k_int)%density .le. 400)) THEN !Collision between dendrites and graupel/hail with smaller particle being the dendrite
+      colldiam = MIN(MAX(dd, 5.0E-4_real64),5.0E-3_real64) !Force dd to be between 0.5mm and 0.5cm
+      ! gamma = 0.5 - 0.25*rimefrac_s
+      gamma = 0.78_real64
+      !psi = 3.5E-3 !Psi is included in the Phillips et al. (2017) parameterization in an attempt to account for boosting of fragment number concentrations by sublimation.
+      !However, Grzegorczyk et al. (2023) clearly showed that sublimation is not necessary for large fragment numbers, and do not use a psi factor in their parameterizations.
+      psi = 1.0_real64
+      ! C = (3.09E6)*psi
+      C = 5.8E8_real64
+      ! Am = (1.41E6)*(1.+100.*(rimefrac_s**2))*(1 + (3.98E-5)/(colldiam**1.5))
+      Am = 5.0E6_real64
+      ! zeta = 1.0E-3 !Not used by Grzegorczyk et al. (2023); size is instead parameterized with a lognormal distribution.
+      x_rand     = randomu(parallel_state%parallel%rank+1)
+      ierf_dummy = MIN( MAX( ERFI( 2.0_real64 * x_rand - 1.0_real64 ), -2.0_real64 ), 2.0_real64 )
+      fragradius = 0.5E-6_real64*EXP(2.0_real64*SQRT(2.0_real64)*1.18_real64 * ierf_dummy + 6.38_real64) !Exponential fit parameters to Eq. 4 in Grzegorczyk et al. (2023) for graupel with dendrites
+      fragphi = 0.5_real64 !Aspect ratio of fragments
+      zeta = 0.0_real64
+      Nmax = 500 !Hundreds of fragments were seen in Grzegorzyk et al. (2025)'s experiments, making a 100-fragment limit seem unrealistcally low
+      frag_ind = k_int
+   ELSEIF ((rimefrac_l .lt. 0.5_real64) .and. (cell_particles(i,j,k)%particles(j_int)%density .le. 400)) THEN !Collision between dendrites and graupel/hail with larger particle being the dendrite
+      dd = 2.0_real64*cell_particles(i,j,k)%particles(j_int)%axis_a
+      colldiam = MIN(MAX(dd, 5.0E-4_real64), 5.0E-3_real64)
+      ! gamma = 0.5 - 0.25*rimefrac_l
+      gamma = 0.78_real64
+      ! psi = 3.5E-3
+      psi = 1.0_real64
+      ! C = (3.09E6)*psi
+      C = 5.8E8_real64
+      ! Am = (1.41E6)*(1.+100.*(rimefrac_l**2))*(1 + (3.98E-5)/(colldiam**1.5))
+      Am = 5.0E6_real64
+      ! zeta = 1.0E-3 !Not used by Grzegorczyk et al. (2025); size is instead parameterized with a lognormal distribution.
+      x_rand     = randomu(parallel_state%parallel%rank+1)
+      ierf_dummy = MIN( MAX( ERFI( 2.0_real64 * x_rand - 1.0_real64 ), -2.0_real64 ), 2.0_real64 )
+      fragradius = 0.5E-6_real64*EXP(2.0_real64*SQRT(2.0_real64)*1.18_real64 * ierf_dummy + 6.38_real64) !Exponential fit parameters to Eq. 4 in Grzegorczyk et al. (2023) for graupel with dendrites
+      fragphi = 0.5_real64 !Aspect ratio of fragments
+      zeta = 0.0_real64
+      Nmax = 500
+      frag_ind = j_int
+   ELSEIF ((rimefrac_s .lt. 0.5_real64) .and. (cell_particles(i,j,k)%particles(k_int)%density .ge. 400)) THEN !Collision between plates and graupel/hail with the smaller particle being the plate
+      colldiam = MIN(MAX(dd, 5.0E-4_real64), 5.0E-3_real64)
+      gamma = 0.50_real64 - 0.25_real64*rimefrac_s
+      ! psi = 3.5E-3
+      psi = 1.0_real64
+      C = (7.08E6_real64)*psi
+      Am = (1.58E7_real64)*(1.0_real64 + 100._real64*(rimefrac_s**2))*(1.0_real64 + (1.33E-4_real64)/(dd**1.5_real64))
+      fragphi = 1.0_real64
+      zeta = 1.0E-3_real64
+      Nmax = 100
+      frag_ind = k_int
+   ELSEIF ((rimefrac_l .lt. 0.5_real64) .and. (cell_particles(i,j,k)%particles(j_int)%density .ge. 400)) THEN !Collision between plates and graupel/hail with the larger particle being the plate
+      dd = cell_particles(i,j,k)%particles(j_int)%axis_a
+      gamma = 0.50_real64 - 0.25_real64*rimefrac_l
+      ! psi = 3.5E-3
+      psi = 1.0_real64
+      C = (7.08E6_real64)*psi
+      Am = (1.58E7_real64)*(1.0_real64 + 100._real64*(rimefrac_l**2))*(1.0_real64 + (1.33E-4_real64)/(dd**1.5_real64))
+      fragphi = 1.0_real64
+      zeta = 1.0E-3_real64
+      Nmax = 100
+      frag_ind = j_int
+   ENDIF
+
+   efactor = (C*K0/(alpha*Am))**gamma
+   realnfrag = MIN(alpha*Am*(1.0_real64 - EXP(-1*efactor)), REAL(Nmax, KIND=8))
+
+   Nfrag = FLOOR(realnfrag)
+   x_rand = randomu(parallel_state%parallel%rank+1)
+   IF (x_rand .lt. (realnfrag - Nfrag)) Nfrag = Nfrag + 1
+
+   IF (Nfrag .gt. 0) THEN !Only do particle updates if we actually produced fragments from the collision. Otherwise, treat it as though the particles "bounced off" each other
+
+!-- Now, try to assign the fragments to an existing ice particle within the gridbox, similar to our approach with liquid droplet collisional breakup
+      oldaaxis = cell_particles(i,j,k)%particles(frag_ind)%axis_a !Old a-axis length of the fragile crystal
+      oldcaxis = cell_particles(i,j,k)%particles(frag_ind)%axis_c !Old c-axis length of the fragile crystal
+      oldvolume = 4._real64/3._real64 * pi * oldaaxis**2*oldcaxis !Old per-crystal volume of the fragile crystal
+      oldmass = cell_particles(i,j,k)%particles(frag_ind)%mass_water/cell_particles(i,j,k)%particles(frag_ind)%weight !Old per-crystal mass of the fragile crystal
+      oldrho = cell_particles(i,j,k)%particles(frag_ind)%density !Old effective density of the fragile crystal
+      oldrime = cell_particles(i,j,k)%particles(frag_ind)%rimed_mass/cell_particles(i,j,k)%particles(frag_ind)%weight !Old per-crystal rime mass of the fragile crystal
+
+      IF (fragphi .lt. 0.9_real64) THEN !Check whether we're using Grzegorczyk et al. (2023)'s parameterization with a lognormal size distribution
+         fragmass = rho_ice * 4.0_real64/3.0_real64 * pi * fragradius**3 * fragphi
+         !Now, need to make sure that we're not making fragments which have more mass than the initial ice crystal!
+         DO WHILE(Nfrag*fragmass .gt. oldmass)
+            counter = counter+1
+            newmass = fragmass*(0.9_real64**counter)
+            fragradius = fragradius*(newmass/fragmass)**(1._real64/3._real64)
+            fragmass = newmass
+         END DO
+      ELSE
+         fragmass = zeta * cell_particles(i,j,k)%particles(frag_ind)%mass_water/cell_particles(i,j,k)%particles(frag_ind)%weight !Mass per fragment
+         !Figure out what to do with particle aspect ratio, caxis, axis. My first instinct would be to say that each fragment, being a spike, should be somewhat columnar.
+         !But for now, let's do isormophic for simplicity (revisit this with some better data on typical shapes of fragments - 14.10.2025)
+         fragradius = (fragmass * 3._real64/(4._real64 * pi * rho_ice))**(1._real64/3._real64) !Assume fragments are solid ice
+      ENDIF
+      fragrime = oldrime * (fragmass/oldmass) !Mass of rime per fragment
+
+      remmass = oldmass - fragmass*Nfrag !Per-crystal mass of remnant fragile crystals (those which have been impacted)
+      remvolume = oldvolume - Nfrag*4._real64/3._real64*pi*(fragradius**3 * fragphi) !Per-crystal volume of remnant fragile crystals (those which have been impacted)
+      remrho = remmass/remvolume !Effective density of remnant fragile crystals (those which have been impacted)
+      remrime = oldrime - fragrime*Nfrag !Per-crystal rime mass of remnant fragile crystals (those which have been impacted)
+
+      MinN = -1
+      Mindiff = ABS(fragmass - cell_particles(i,j,k)%particles(frag_ind)%mass_water/cell_particles(i,j,k)%particles(frag_ind)%weight)
+      DO p = 1, cell_particles(i,j,k)%count
+         IF ((ABS(cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight - fragmass) .lt. Mindiff) .and. ((cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight)/fragmass .le. 2.0_real64) .and. &
+         ((cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight)/fragmass .ge. 0.5_real64) .and. (cell_particles(i,j,k)%particles(p)%particle_type .lt. 0)) THEN
+            MinN = p
+            Mindiff = ABS(cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight - fragmass)
+         ENDIF
+      END DO
+
+      IF (MinN .gt. 0) THEN !Successfully assigned fragments to another particle in the gridbox
+         !Adjust aspect ratio based on volume-weighted aspect ratios of pre-existing ice crystal and new fragments
+         phi = cell_particles(i,j,k)%particles(MinN)%axis_c/cell_particles(i,j,k)%particles(MinN)%axis_a
+         phi = (phi*(cell_particles(i,j,k)%particles(MinN)%axis_c*cell_particles(i,j,k)%particles(MinN)%axis_a**2)*(cell_particles(i,j,k)%particles(MinN)%weight) + fragphi**2*fragradius**3*Nfrag*collnum)/((cell_particles(i,j,k)%particles(MinN)%axis_c*cell_particles(i,j,k)%particles(MinN)%axis_a**2)*(cell_particles(i,j,k)%particles(MinN)%weight) + fragphi*fragradius**3*Nfrag*collnum)
+         !fragradius**3*fragphi is the fragment's volume; the additional factor of fragphi in the numerator is to weight the fragment's aspect ratio by the volume
+         cell_particles(i,j,k)%particles(MinN)%density = (cell_particles(i,j,k)%particles(MinN)%density*cell_particles(i,j,k)%particles(MinN)%mass_water + rho_ice*fragmass*Nfrag*collnum)/(cell_particles(i,j,k)%particles(MinN)%mass_water+fragmass*Nfrag*collnum)
+         cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + fragmass*Nfrag*collnum
+         cell_particles(i,j,k)%particles(MinN)%weight = cell_particles(i,j,k)%particles(MinN)%weight + Nfrag*collnum
+         cell_particles(i,j,k)%particles(MinN)%axis_c = (3._real64*cell_particles(i,j,k)%particles(MinN)%mass_water*phi**2/(4._real64*pi*cell_particles(i,j,k)%particles(MinN)%density*cell_particles(i,j,k)%particles(MinN)%weight))**(1._real64/3._real64)
+         cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c/phi
+         cell_particles(i,j,k)%particles(MinN)%rimed_mass = cell_particles(i,j,k)%particles(MinN)%rimed_mass + fragrime*Nfrag*collnum
+         !Now, update properties of the old fragile crystal
+
+         cell_particles(i,j,k)%particles(frag_ind)%mass_water = MAX(cell_particles(i,j,k)%particles(frag_ind)%mass_water - fragmass*Nfrag*collnum, 4.0_real64/3.0_real64*pi*rho_ice*(0.1E-6_real64)**3)
+
+         newrho = (oldrho*oldmass*(cell_particles(i,j,k)%particles(frag_ind)%weight - collnum) + remrho*remmass*collnum)/(cell_particles(i,j,k)%particles(frag_ind)%mass_water)
+         cell_particles(i,j,k)%particles(frag_ind)%density = newrho
+         newmass = cell_particles(i,j,k)%particles(frag_ind)%mass_water/cell_particles(i,j,k)%particles(frag_ind)%weight
+         phi = oldcaxis/oldaaxis
+         cell_particles(i,j,k)%particles(frag_ind)%axis_c = (3._real64*newmass*phi**2/(4._real64*pi*newrho))**(1._real64/3._real64)
+         cell_particles(i,j,k)%particles(frag_ind)%axis_a = cell_particles(i,j,k)%particles(frag_ind)%axis_c/phi
+         cell_particles(i,j,k)%particles(frag_ind)%rimed_mass = oldrime*(cell_particles(i,j,k)%particles(frag_ind)%weight - collnum) + remrime*collnum
+         cell_particles(i,j,k)%particles(frag_ind)%weight = cell_particles(i,j,k)%particles(frag_ind)%weight
+         !Keep ice crystal aspect ratio the same. Revisit this assumption - should they be preferentially removed from the major axis? -B.Ascher 14.10.2025
+
+         !Leave aerosol mass, IN surface area, temperature, specific humidity unchanged. Don't really need to worry about velocity, since it'll be updated in the next timestep anyway
+      ELSE !If unsuccessful, treat the fragments as remaining with the shattered particle
+         phi = oldcaxis/oldaaxis
+         phi = (phi*oldvolume*(cell_particles(i,j,k)%particles(frag_ind)%weight-collnum) + phi*remvolume*collnum+ 1.0_real64*4._real64/3._real64*pi*fragradius**3*Nfrag*collnum)/(oldvolume*(cell_particles(i,j,k)%particles(frag_ind)%weight-collnum) + remvolume*collnum + 4._real64/3._real64*pi*fragradius**3*Nfrag*collnum)
+         cell_particles(i,j,k)%particles(frag_ind)%density = (oldrho*oldmass*(cell_particles(i,j,k)%particles(frag_ind)%weight - collnum) + remrho*remmass*collnum + rho_ice*Nfrag*fragmass*collnum)/(oldmass*(cell_particles(i,j,k)%particles(frag_ind)%weight - collnum) + remmass*collnum + fragmass*Nfrag*collnum)
+         newrho = cell_particles(i,j,k)%particles(frag_ind)%density
+         cell_particles(i,j,k)%particles(frag_ind)%weight = cell_particles(i,j,k)%particles(frag_ind)%weight + Nfrag*collnum
+         newmass = cell_particles(i,j,k)%particles(frag_ind)%mass_water/cell_particles(i,j,k)%particles(frag_ind)%weight
+         cell_particles(i,j,k)%particles(frag_ind)%axis_c = (3._real64*newmass*phi**2/(4._real64*pi*newrho))**(1._real64/3._real64)
+         cell_particles(i,j,k)%particles(frag_ind)%axis_a = cell_particles(i,j,k)%particles(frag_ind)%axis_c/phi
+      ENDIF
+      icebreak_number(i,j,k) = icebreak_number(i,j,k) + collnum*Nfrag
+      icebrk_prof(k) = icebrk_prof(k) + collnum*Nfrag
+
+   ENDIF
+
+ END SUBROUTINE update_icebreak_phillips
 END MODULE lcm_collision
