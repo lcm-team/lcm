@@ -850,7 +850,7 @@ CONTAINS
    USE lcm_config_state, ONLY: config_state
    USE lcm_parameters, ONLY: pi, rho_liq
    USE lcm_parallel_state, ONLY: parallel_state
-   USE lcm_microphysics_state, ONLY: lcm_add_breakup_diagnostics
+   USE lcm_microphysics_state, ONLY: breakup_number, breakup_number_profile
    IMPLICIT NONE
    INTEGER, INTENT(IN) :: n, m, i, j, k
    INTEGER             :: incounter
@@ -1095,7 +1095,8 @@ CONTAINS
       ENDIF
    ENDIF
 
-   CALL lcm_add_breakup_diagnostics(i,j,k,REAL(collnum * Multf, KIND=real64))
+   breakup_number(i,j,k) = breakup_number(i,j,k) + collnum * Multf
+   breakup_number_profile(k) = breakup_number_profile(k) + collnum * Multf
 
  END SUBROUTINE update_breakup
 END MODULE lcm_collision
