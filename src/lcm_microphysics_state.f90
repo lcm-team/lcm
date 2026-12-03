@@ -16,8 +16,7 @@ module lcm_microphysics_state
    public :: lcm_get_cell_mean_history
    public :: lcm_reset_condensation_diagnostics
    public :: lcm_add_condensation_diagnostics
-   public :: lcm_reset_breakup_diagnostics
-   public :: lcm_add_breakup_diagnostics
+   public :: breakup_number, breakup_number_profile
 
    real(real64), allocatable :: transported_temperature(:,:,:)
    real(real64), allocatable :: transported_pressure(:,:,:)
@@ -72,7 +71,8 @@ contains
       allocate(condensation_mass(nx,ny,nz), evaporation_mass(nx,ny,nz), &
                activation_weight(nx,ny,nz), deactivation_weight(nx,ny,nz))
       allocate(breakup_number(nx,ny,nz), breakup_number_profile(nz))
-      call lcm_reset_breakup_diagnostics()
+      breakup_number = 0.0_real64
+      breakup_number_profile = 0.0_real64
    end subroutine lcm_initialize_microphysics_state
 
    !> Return the host-supplied transported previous state for non-LEM growth.
@@ -117,29 +117,5 @@ contains
       activation_weight(i,j,k) = activation_weight(i,j,k) + activation
       deactivation_weight(i,j,k) = deactivation_weight(i,j,k) + deactivation
    end subroutine lcm_add_condensation_diagnostics
-
-   subroutine lcm_reset_breakup_diagnostics()
-      if (.not. allocated(breakup_number)) then
-         error stop 'LCM breakup diagnostics have not been allocated'
-      endif
-      breakup_number = 0.0_real64
-      breakup_number_profile = 0.0_real64
-   end subroutine lcm_reset_breakup_diagnostics
-
-   subroutine lcm_add_breakup_diagnostics(i, j, k, number)
-      integer, intent(in) :: i, j, k
-      real(real64), intent(in) :: number
-
-      if (.not. allocated(breakup_number)) then
-         error stop 'LCM breakup diagnostics have not been allocated'
-      endif
-      if (i < 1 .or. i > size(breakup_number,1) .or. &
-          j < 1 .or. j > size(breakup_number,2) .or. &
-          k < 1 .or. k > size(breakup_number,3)) then
-         error stop 'LCM breakup diagnostic index is outside the local grid'
-      endif
-      breakup_number(i,j,k) = breakup_number(i,j,k) + number
-      breakup_number_profile(k) = breakup_number_profile(k) + number
-   end subroutine lcm_add_breakup_diagnostics
 
 end module lcm_microphysics_state
