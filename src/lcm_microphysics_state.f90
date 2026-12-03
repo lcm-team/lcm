@@ -17,6 +17,7 @@ module lcm_microphysics_state
    public :: lcm_reset_condensation_diagnostics
    public :: lcm_add_condensation_diagnostics
    public :: breakup_number, breakup_number_profile
+   public :: coalescence_mass, coal_prof, aut_prof, acc_prof
 
    real(real64), allocatable :: transported_temperature(:,:,:)
    real(real64), allocatable :: transported_pressure(:,:,:)
@@ -30,6 +31,9 @@ module lcm_microphysics_state
    ! Raw represented fragment numbers, before volume/timestep normalization.
    real(real64), allocatable :: breakup_number(:,:,:)
    real(real64), allocatable :: breakup_number_profile(:)
+   ! Raw processed water masses, matching SAM's coalescence diagnostics.
+   real(real64), allocatable :: coalescence_mass(:,:,:)
+   real(real64), allocatable :: coal_prof(:), aut_prof(:), acc_prof(:)
 
 contains
 
@@ -73,6 +77,11 @@ contains
       allocate(breakup_number(nx,ny,nz), breakup_number_profile(nz))
       breakup_number = 0.0_real64
       breakup_number_profile = 0.0_real64
+      allocate(coalescence_mass(nx,ny,nz), coal_prof(nz), aut_prof(nz), acc_prof(nz))
+      coalescence_mass = 0.0_real64
+      coal_prof = 0.0_real64
+      aut_prof = 0.0_real64
+      acc_prof = 0.0_real64
    end subroutine lcm_initialize_microphysics_state
 
    !> Return the host-supplied transported previous state for non-LEM growth.

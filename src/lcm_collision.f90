@@ -1,4 +1,4 @@
-!> Port of SAM micro_coll.f90 lines 1-1151, retaining SAM names and layout.
+!> Port of SAM micro_coll.f90 lines 1-1470, retaining SAM names and layout.
 !! Reference commit: d19664a04378bd35552f529326369fc45b297495
 !! Helper bodies will follow micro_collision in the same order as SAM.
 !! Incomplete source port: not included in the build or called by lcm_advance.
@@ -1099,4 +1099,283 @@ CONTAINS
    breakup_number_profile(k) = breakup_number_profile(k) + collnum * Multf
 
  END SUBROUTINE update_breakup
+
+ SUBROUTINE update_coalescence(n,m,i,j,k,coalescence_count)
+
+    USE iso_fortran_env, ONLY: real64
+    USE lcm_particle_state, ONLY: cell_particles, t_frz => ice_freezing_temperature
+    USE lcm_config_state, ONLY: config_state
+    USE lcm_parameters, ONLY: pi, rho_liq
+    USE lcm_parallel_state, ONLY: parallel_state
+    USE lcm_microphysics_state, ONLY: coalescence_mass, coal_prof, aut_prof, acc_prof
+
+    IMPLICIT NONE
+
+    INTEGER, INTENT(IN) :: n, m, i, j, k
+    INTEGER             :: intype
+    INTEGER, INTENT(IN) :: coalescence_count
+    REAL(real64)                :: xn, xm, xsn, xsm
+
+    REAL(real64), DIMENSION(4)  :: xim, xin
+    REAL(real64)                :: x_separate, sfc_in, frztemp
+
+!
+!-- calculate separation mass
+    x_separate = 4.0_real64 / 3.0_real64 * pi * rho_liq * REAL(config_state%r_separate_micro, KIND=real64)**3
+!
+!-- Compute mass of superdroplets n and m
+    xn = cell_particles(i,j,k)%particles(n)%mass_water / cell_particles(i,j,k)%particles(n)%weight
+    xm = cell_particles(i,j,k)%particles(m)%mass_water / cell_particles(i,j,k)%particles(m)%weight
+!
+!-- Compute aerosol mass of superdroplet n and m
+    xsn = cell_particles(i,j,k)%particles(n)%mass_aero / cell_particles(i,j,k)%particles(n)%weight
+    xsm = cell_particles(i,j,k)%particles(m)%mass_aero / cell_particles(i,j,k)%particles(m)%weight
+!
+!-- Compute IN surface area of superdroplets n and m
+    xin = cell_particles(i,j,k)%particles(n)%in_surface_area / cell_particles(i,j,k)%particles(n)%weight
+    xim = cell_particles(i,j,k)%particles(m)%in_surface_area / cell_particles(i,j,k)%particles(m)%weight
+
+!
+!-- Each droplet of the super-droplet with the smaller weighting
+!-- factor collects one droplet of the super-droplet with the larger
+!-- weighting factor
+
+!-- Currently, the way IN is handled in this routine is quite complicated; It would be simpler if we could
+!-- keep track of IN surface area as a len-4 array within each particle. Ask Fabian about this
+!-- B.Ascher 26.05.2025
+    IF ( cell_particles(i,j,k)%particles(n)%weight .LT. cell_particles(i,j,k)%particles(m)%weight )  THEN
+
+       cell_particles(i,j,k)%particles(n)%mass_water  = REAL( cell_particles(i,j,k)%particles(n)%mass_water + cell_particles(i,j,k)%particles(n)%weight * xm * coalescence_count, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%mass_water  = REAL( cell_particles(i,j,k)%particles(m)%mass_water - cell_particles(i,j,k)%particles(n)%weight * xm * coalescence_count, KIND=real64 )
+
+       ! this must be done before the new iN is calculated
+       ! aerosol mode portions change for colliding particles (only)
+       cell_particles(i,j,k)%particles(n)%aerosol_portions  = REAL(   cell_particles(i,j,k)%particles(n)%aerosol_portions*cell_particles(i,j,k)%particles(n)%mass_aero &
+                                        &       + cell_particles(i,j,k)%particles(m)%aerosol_portions*cell_particles(i,j,k)%particles(n)%weight * xsm * coalescence_count &
+                                        & , KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%aerosol_portions  = cell_particles(i,j,k)%particles(n)%aerosol_portions / SUM(cell_particles(i,j,k)%particles(n)%aerosol_portions)
+       cell_particles(i,j,k)%particles(n)%cold_fraction = REAL((cell_particles(i,j,k)%particles(n)%cold_fraction * xn + cell_particles(i,j,k)%particles(m)%cold_fraction * xm  * coalescence_count)*cell_particles(i,j,k)%particles(n)%weight / &
+                              cell_particles(i,j,k)%particles(n)%mass_water, KIND=real64)
+
+       cell_particles(i,j,k)%particles(n)%mass_aero  = REAL( cell_particles(i,j,k)%particles(n)%mass_aero + cell_particles(i,j,k)%particles(n)%weight * xsm * coalescence_count, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%mass_aero  = REAL( cell_particles(i,j,k)%particles(m)%mass_aero - cell_particles(i,j,k)%particles(n)%weight * xsm * coalescence_count, KIND=real64 )
+
+       cell_particles(i,j,k)%particles(n)%in_surface_area = &
+       REAL( cell_particles(i,j,k)%particles(n)%in_surface_area + cell_particles(i,j,k)%particles(n)%weight * xim * coalescence_count, KIND=real64)
+       cell_particles(i,j,k)%particles(m)%in_surface_area  = &
+       REAL( cell_particles(i,j,k)%particles(m)%in_surface_area - cell_particles(i,j,k)%particles(n)%weight * xim * coalescence_count, KIND=real64)
+
+       cell_particles(i,j,k)%particles(m)%weight = cell_particles(i,j,k)%particles(m)%weight - cell_particles(i,j,k)%particles(n)%weight * coalescence_count
+      !
+      !--    If true, particle n has or will get IN due to this interaction
+      IF (cell_particles(i,j,k)%particles(m)%particle_type .EQ. 2 )  THEN ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         cell_particles(i,j,k)%particles(n)%particle_type = 2 ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         IF (.not. config_state%flag_escapein) THEN
+            DO intype = 1,4
+               sfc_in = cell_particles(i,j,k)%particles(n)%in_surface_area(intype) / REAL(cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+               cell_particles(i,j,k)%particles(n)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(n)%freezing_temperature, t_frz(intype, sfc_in, parallel_state%parallel%rank+1))
+            END DO
+         ELSE
+            cell_particles(i,j,k)%particles(n)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(n)%freezing_temperature, cell_particles(i,j,k)%particles(m)%freezing_temperature)
+         ENDIF
+      ENDIF
+!
+!--    Analysis to determine autoconversion and accretion rates
+       IF ( xm .LT. x_separate  .AND.  xn .LT. x_separate  .AND.  xm * coalescence_count + xn .GE. x_separate )  THEN
+          aut_prof(k) = aut_prof(k) + ( xm * coalescence_count + xn ) * cell_particles(i,j,k)%particles(n)%weight
+       ENDIF
+       IF ( xm .GE. x_separate .AND. xn .LT. x_separate )  THEN
+          acc_prof(k) = acc_prof(k) + xn * cell_particles(i,j,k)%particles(n)%weight
+       ENDIF
+       IF ( xm .LT. x_separate .AND. xn .GE. x_separate )  THEN
+          acc_prof(k) = acc_prof(k) + xm * coalescence_count * cell_particles(i,j,k)%particles(n)%weight
+       ENDIF
+
+       coalescence_mass(i,j,k) = coalescence_mass(i,j,k) + ( xm * coalescence_count + xn ) * cell_particles(i,j,k)%particles(n)%weight
+       coal_prof(k) = coal_prof(k) + ( xm * coalescence_count + xn ) * cell_particles(i,j,k)%particles(n)%weight
+
+    ELSEIF ( cell_particles(i,j,k)%particles(m)%weight .LT. cell_particles(i,j,k)%particles(n)%weight )  THEN
+
+       cell_particles(i,j,k)%particles(m)%mass_water = REAL( cell_particles(i,j,k)%particles(m)%mass_water + cell_particles(i,j,k)%particles(m)%weight * xn * coalescence_count, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%mass_water = REAL( cell_particles(i,j,k)%particles(n)%mass_water - cell_particles(i,j,k)%particles(m)%weight * xn * coalescence_count, KIND=real64 )
+
+       ! aerosol mode portions change for colliding particles (only)
+       ! this must be done before the new iN is calculated
+       cell_particles(i,j,k)%particles(m)%aerosol_portions  = REAL(   cell_particles(i,j,k)%particles(m)%aerosol_portions*cell_particles(i,j,k)%particles(m)%mass_aero &
+                                        &       + cell_particles(i,j,k)%particles(n)%aerosol_portions*cell_particles(i,j,k)%particles(m)%weight * xsn * coalescence_count &
+                                        & , KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%aerosol_portions  = cell_particles(i,j,k)%particles(m)%aerosol_portions / SUM(cell_particles(i,j,k)%particles(m)%aerosol_portions)
+
+       cell_particles(i,j,k)%particles(m)%cold_fraction = REAL((cell_particles(i,j,k)%particles(m)%cold_fraction * xm + cell_particles(i,j,k)%particles(n)%cold_fraction* xn * coalescence_count)*cell_particles(i,j,k)%particles(m)%weight &
+                              / cell_particles(i,j,k)%particles(m)%mass_water, KIND=real64)
+
+       cell_particles(i,j,k)%particles(m)%mass_aero = REAL( cell_particles(i,j,k)%particles(m)%mass_aero + cell_particles(i,j,k)%particles(m)%weight * xsn * coalescence_count, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%mass_aero = REAL( cell_particles(i,j,k)%particles(n)%mass_aero - cell_particles(i,j,k)%particles(m)%weight * xsn * coalescence_count, KIND=real64 )
+
+       cell_particles(i,j,k)%particles(m)%in_surface_area = &
+       REAL (cell_particles(i,j,k)%particles(m)%in_surface_area + cell_particles(i,j,k)%particles(m)%weight * xin * coalescence_count, KIND=real64)
+       cell_particles(i,j,k)%particles(n)%in_surface_area = &
+       REAL (cell_particles(i,j,k)%particles(n)%in_surface_area - cell_particles(i,j,k)%particles(m)%weight * xin * coalescence_count, KIND=real64)
+
+
+       cell_particles(i,j,k)%particles(n)%weight = cell_particles(i,j,k)%particles(n)%weight - cell_particles(i,j,k)%particles(m)%weight * coalescence_count
+      !
+      !--    If true, particle m has or will get IN due to this interaction
+       IF (cell_particles(i,j,k)%particles(n)%particle_type .EQ. 2 )  THEN ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         cell_particles(i,j,k)%particles(m)%particle_type = 2 ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         IF (.not. config_state%flag_escapein) THEN
+            DO intype = 1,4
+               sfc_in = cell_particles(i,j,k)%particles(m)%in_surface_area(intype) / REAL(cell_particles(i,j,k)%particles(m)%weight, KIND=real64)
+               cell_particles(i,j,k)%particles(m)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(m)%freezing_temperature, t_frz(intype, sfc_in, parallel_state%parallel%rank+1))
+            END DO
+         ELSE
+            cell_particles(i,j,k)%particles(m)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(m)%freezing_temperature, cell_particles(i,j,k)%particles(n)%freezing_temperature)
+         ENDIF
+       ENDIF
+!
+!--    Analysis to determine autoconversion and accretion rates
+       IF ( xm .LT. x_separate  .AND.  xn .LT. x_separate  .AND.  xm + xn * coalescence_count .GE. x_separate )  THEN
+          aut_prof(k) = aut_prof(k) + ( xm + xn * coalescence_count ) * cell_particles(i,j,k)%particles(m)%weight
+       ENDIF
+       IF ( xn .GE. x_separate .AND. xm .LT. x_separate )  THEN
+          acc_prof(k) = acc_prof(k) + xm * cell_particles(i,j,k)%particles(m)%weight
+       ENDIF
+       IF ( xn .LT. x_separate .AND. xm .GE. x_separate )  THEN
+          acc_prof(k) = acc_prof(k) + xn * coalescence_count * cell_particles(i,j,k)%particles(m)%weight
+       ENDIF
+
+       coalescence_mass(i,j,k) = coalescence_mass(i,j,k) + ( xn * coalescence_count + xm ) * cell_particles(i,j,k)%particles(m)%weight
+       coal_prof(k) = coal_prof(k) + ( xn * coalescence_count + xm ) * cell_particles(i,j,k)%particles(m)%weight
+!
+!-- If the weighting factors are equal or the droplets of the same superdroplet collide,
+!-- the resultant droplet and aerosol mass is distributed evenly on the two interacting
+!-- computational particles.
+!--
+!-- Multiple collisions cannot be considered here as their collection kernel changes
+!-- significantly after the first collection since all droplets will have the same
+!-- size, i.e., no differential sedimentation and hence no collsions in the second interaction
+    ELSEIF ( cell_particles(i,j,k)%particles(n)%weight .EQ. cell_particles(i,j,k)%particles(m)%weight )  THEN
+
+       cell_particles(i,j,k)%particles(n)%weight = FLOOR( cell_particles(i,j,k)%particles(n)%weight / 2.0_real64, KIND=8 )
+       cell_particles(i,j,k)%particles(m)%weight = cell_particles(i,j,k)%particles(m)%weight - cell_particles(i,j,k)%particles(n)%weight
+
+       cell_particles(i,j,k)%particles(n)%mass_water = REAL(( xn + xm ) * cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+       cell_particles(i,j,k)%particles(m)%mass_water = REAL(( xn + xm ) * cell_particles(i,j,k)%particles(m)%weight, KIND=real64)
+
+       cell_particles(i,j,k)%particles(n)%cold_fraction = REAL((xn * cell_particles(i,j,k)%particles(n)%cold_fraction + xm * cell_particles(i,j,k)%particles(m)%cold_fraction) / (xn + xm), KIND=real64)
+       cell_particles(i,j,k)%particles(m)%cold_fraction = cell_particles(i,j,k)%particles(n)%cold_fraction
+
+       ! aerosol mode portions change for colliding particles (both super-droplets in this case)
+       cell_particles(i,j,k)%particles(m)%aerosol_portions  = (xsn*cell_particles(i,j,k)%particles(n)%aerosol_portions+xsm*cell_particles(i,j,k)%particles(m)%aerosol_portions)
+       cell_particles(i,j,k)%particles(m)%aerosol_portions  = cell_particles(i,j,k)%particles(m)%aerosol_portions / SUM(cell_particles(i,j,k)%particles(m)%aerosol_portions)
+       cell_particles(i,j,k)%particles(n)%aerosol_portions  = cell_particles(i,j,k)%particles(m)%aerosol_portions
+
+       cell_particles(i,j,k)%particles(n)%mass_aero = REAL(( xsn + xsm ) * cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+       cell_particles(i,j,k)%particles(m)%mass_aero = REAL(( xsn + xsm ) * cell_particles(i,j,k)%particles(m)%weight, KIND=real64)
+
+       cell_particles(i,j,k)%particles(n)%in_surface_area = REAL((xin + xim) * cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+       cell_particles(i,j,k)%particles(m)%in_surface_area = REAL((xin + xim) * cell_particles(i,j,k)%particles(m)%weight, KIND=real64)
+
+
+      !
+      !--    If true, particle n and m will get IN due to this interaction
+         IF ( cell_particles(i,j,k)%particles(n)%particle_type .EQ. 2  .OR.  cell_particles(i,j,k)%particles(m)%particle_type .EQ. 2 )  THEN ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+            cell_particles(i,j,k)%particles(n)%particle_type = 2 ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+            cell_particles(i,j,k)%particles(m)%particle_type = 2 ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+            IF (.not. config_state%flag_escapein) THEN
+               DO intype = 1,4
+                  sfc_in = cell_particles(i,j,k)%particles(n)%in_surface_area(intype) / REAL(cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+                  cell_particles(i,j,k)%particles(n)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(n)%freezing_temperature, t_frz(intype, sfc_in, parallel_state%parallel%rank+1))
+                  cell_particles(i,j,k)%particles(m)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(m)%freezing_temperature, t_frz(intype, sfc_in, parallel_state%parallel%rank+1))
+               ENDDO
+            ELSE
+               cell_particles(i,j,k)%particles(n)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(n)%freezing_temperature, cell_particles(i,j,k)%particles(m)%freezing_temperature)
+               cell_particles(i,j,k)%particles(m)%freezing_temperature = cell_particles(i,j,k)%particles(n)%freezing_temperature
+            ENDIF
+         ENDIF
+!
+!--    Analysis to determine autoconversion and accretion rates
+       IF ( xm .LT. x_separate  .AND.  xn .LT. x_separate  .AND.  xm + xn .GE. x_separate )  THEN
+          IF ( n .NE. m )  THEN
+             aut_prof(k) = aut_prof(k) + ( xm + xn ) * ( cell_particles(i,j,k)%particles(n)%weight + cell_particles(i,j,k)%particles(m)%weight )
+          ELSE ! internal collisions (n = m)
+             aut_prof(k) = aut_prof(k) + ( xm + xn ) * cell_particles(i,j,k)%particles(n)%weight
+          ENDIF
+       ENDIF
+       IF ( ( xm .GE. x_separate .AND. xn .LT. x_separate )  .OR.  ( xm .LT. x_separate .AND. xn .GE. x_separate ) )  THEN
+          acc_prof(k) = acc_prof(k) + MIN( xm, xn ) * ( cell_particles(i,j,k)%particles(n)%weight + cell_particles(i,j,k)%particles(m)%weight )
+       ENDIF
+
+       coalescence_mass(i,j,k) = coalescence_mass(i,j,k) + ( xm + xn ) * ( cell_particles(i,j,k)%particles(n)%weight + cell_particles(i,j,k)%particles(m)%weight )
+       coal_prof(k) = coal_prof(k) + ( xm + xn ) * ( cell_particles(i,j,k)%particles(n)%weight + cell_particles(i,j,k)%particles(m)%weight )
+
+    ENDIF
+
+ END SUBROUTINE update_coalescence
+
+ SUBROUTINE determine_icecoll(m,n,i,j,k,n_particles,agg_count,icebreak_count,time_step)
+
+    USE iso_fortran_env, ONLY: real64
+    USE lcm_particle_state, ONLY: cell_particles
+    USE lcm_config_state, ONLY: config_state
+    USE lcm_grid_state, ONLY: grid_state
+    USE lcm_parallel_state, ONLY: parallel_state
+    USE lcm_random, ONLY: randomu
+    USE lcm_parameters, ONLY: pi, rho_ice
+
+    IMPLICIT NONE
+
+    REAL(real64)                 ::  An, Am, KK_agg, wsn, wsm, p_crit_lim, p_crit, &
+                             rimefrac_n, rimefrac_m, KK_coll
+    INTEGER              ::  half_n_particles
+    INTEGER, INTENT(IN)  ::  m, n, i, j, k, n_particles
+    REAL(real64), INTENT(IN) :: time_step
+    INTEGER, INTENT(OUT) ::  agg_count, icebreak_count
+    LOGICAL              ::  breakup_check1, breakup_check2
+
+    REAL(real64), PARAMETER      :: E_agg = 0.1_real64 ! Morrison and Grabowski (2010) !Think about replacing this with temperature-dependent efficiency from Connolly et al. (2012)
+!
+    agg_count = 0
+    icebreak_count = 0
+!-- Collision is only calculated if one weighting factor is larger than 1 to avoid
+!-- zero weighting factors
+    IF ( MAX( cell_particles(i,j,k)%particles(n)%weight, cell_particles(i,j,k)%particles(m)%weight ) .GT. 1_8 ) THEN
+!
+!--    Compute projected area of superdroplet n and m (Eqn. (5) and (6) in Shima et al. 2020)
+       An = pi * MAX( cell_particles(i,j,k)%particles(n)%axis_c, cell_particles(i,j,k)%particles(n)%axis_a )**2 * ( cell_particles(i,j,k)%particles(n)%density / rho_ice )**EXP(-cell_particles(i,j,k)%particles(n)%axis_c/cell_particles(i,j,k)%particles(n)%axis_a)
+       Am = pi * MAX( cell_particles(i,j,k)%particles(m)%axis_c, cell_particles(i,j,k)%particles(m)%axis_a )**2 * ( cell_particles(i,j,k)%particles(m)%density / rho_ice )**EXP(-cell_particles(i,j,k)%particles(m)%axis_c/cell_particles(i,j,k)%particles(m)%axis_a)
+!
+!--    Terminal velocity of superdroplet an and m
+       wsn = cell_particles(i,j,k)%particles(n)%w_sedi
+       wsm = cell_particles(i,j,k)%particles(m)%w_sedi
+!
+!--    Aggregation kernel (Eqn. (59) in Shima et al. (2020))
+       KK_coll = ( SQRT(An) + SQRT(Am) )**2 * ABS( wsn - wsm )
+!
+!--    Probability of collision
+       p_crit = MAX( cell_particles(i,j,k)%particles(n)%weight, cell_particles(i,j,k)%particles(m)%weight ) / REAL(grid_state%dV(k), KIND=real64) * KK_coll * time_step
+!
+!--    Collision probability needs to be upscaled if the LSM method is used.
+       IF ( config_state%switch_linear_sampling_collection )  THEN
+          half_n_particles = FLOOR( n_particles / 2.0_real64 )
+          p_crit           = p_crit * n_particles * ( n_particles - 1.0_real64 ) / ( half_n_particles * 2.0_real64 )
+       ENDIF
+
+!--    Determine whether one of the particles is either graupel/hail or a large frozen droplet. If yes, treat this as a breakup event. If not, treat it as an aggregation event.
+!--    In both Phillips et al., (2017) and the TAKAHrim scheme of Georgakaki et al., (2020), only collisions involving at least one rimed particle can lead to SIP
+       rimefrac_n = cell_particles(i,j,k)%particles(n)%rimed_mass/cell_particles(i,j,k)%particles(n)%mass_water
+       rimefrac_m = cell_particles(i,j,k)%particles(m)%rimed_mass/cell_particles(i,j,k)%particles(m)%mass_water
+       IF (p_crit .gt. randomu(parallel_state%parallel%rank+1)) THEN
+         breakup_check1 = ((MAX(rimefrac_n, rimefrac_m) .gt. 0.5_real64) .and. (MAX(MAX(cell_particles(i,j,k)%particles(n)%axis_c, cell_particles(i,j,k)%particles(n)%axis_a), MAX(cell_particles(i,j,k)%particles(m)%axis_c, cell_particles(i,j,k)%particles(m)%axis_a)) .ge. 50.0E-6_real64)) !Rime check
+         breakup_check2 = ((MAX(cell_particles(i,j,k)%particles(n)%axis_a, cell_particles(i,j,k)%particles(n)%axis_c) .gt. 50.0E-6_real64 .and. (cell_particles(i,j,k)%particles(n)%density .gt. 850.0_real64)) .or. &
+         (MAX(cell_particles(i,j,k)%particles(m)%axis_a, cell_particles(i,j,k)%particles(m)%axis_c) .gt. 50.0E-6_real64 .and. (cell_particles(i,j,k)%particles(m)%density .gt. 850.0_real64))) !Large frozen drop check
+         IF ((breakup_check1 .or. breakup_check2).and. config_state%switch_icebreak) THEN !Breakup
+            icebreak_count = 1
+         ELSE
+            agg_count = MIN(NINT(E_agg * p_crit), 1)
+         ENDIF
+      ENDIF
+   ENDIF
+
+ END SUBROUTINE determine_icecoll
 END MODULE lcm_collision
