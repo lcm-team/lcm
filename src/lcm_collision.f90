@@ -1,4 +1,4 @@
-!> Port of SAM micro_coll.f90 lines 1-2149, retaining SAM names and layout.
+!> Port of SAM micro_coll.f90 lines 1-2317, retaining SAM names and layout.
 !! Reference commit: d19664a04378bd35552f529326369fc45b297495
 !! Helper bodies will follow micro_collision in the same order as SAM.
 !! Incomplete source port: not included in the build or called by lcm_advance.
@@ -2055,4 +2055,170 @@ END SUBROUTINE update_icebreak_sullivan
     ENDIF
 
  END SUBROUTINE update_aggregation
+
+ SUBROUTINE determine_riming(m,n,i,j,k,n_particles,check_collection,check_shattering,check_d2,p_crit,nfrag_tot,nfrag_b,nfrag_s,nfrag_liq,time_step)
+
+    USE iso_fortran_env, ONLY: real64
+    USE lcm_particle_state, ONLY: cell_particles, tabs_LCM => cell_tabs_lcm
+    USE lcm_config_state, ONLY: config_state
+    USE lcm_grid_state, ONLY: grid_state
+    USE lcm_host_fields, ONLY: host_fields
+    USE lcm_parallel_state, ONLY: parallel_state
+    USE lcm_random, ONLY: randomu
+    USE lcm_parameters, ONLY: pi, rho_liq, rho_ice, muelq => molecular_viscosity_air, &
+                             ggr => gravity
+
+    IMPLICIT NONE
+
+    REAL(real64)                 ::  An, Am, KK_agg, wsn, wsm, p_crit_lim, eta, St,    &
+                             A_j, A_rime, Ace_j, E_rime, KK_rime, phi_j, r_k,  &
+                             v_j, v_k, x_j, x_k, lambda, N_Re, N_St, r_j, C_SC,&
+                             pp,E_BG74, N_Fr, N_Re_columns, E_EM17_plates,     &
+                             E_EM17_columns, Nfrag, dqf, tinymass, mindiff, phi
+    INTEGER              ::  half_n_particles, j_int, k_int, mm, dsmode
+    INTEGER, INTENT(IN)  ::  m, n, i, j, k, n_particles
+    REAL(real64), INTENT(IN) :: time_step
+    LOGICAL, INTENT(OUT) ::  check_collection, check_shattering, check_d2
+    REAL(real64),    INTENT(OUT) ::  p_crit
+    INTEGER, INTENT(OUT) ::  nfrag_b, nfrag_s, nfrag_tot, nfrag_liq
+    INTEGER              ::  p, MinN
+
+    check_collection = .FALSE.
+    check_shattering = .FALSE.
+    check_d2 = .FALSE.
+    nfrag_b = 0
+    nfrag_s = 0
+    nfrag_tot = 0
+    nfrag_liq = 0
+    dsmode = -1
+!
+!-- Collision is only calculated if one weighting factor is larger than 1 to avoid
+!-- zero weighting factors
+    IF ( MAX( cell_particles(i,j,k)%particles(n)%weight, cell_particles(i,j,k)%particles(m)%weight ) .GT. 1_8 ) THEN
+
+       IF ( cell_particles(i,j,k)%particles(m)%particle_type .LT. 0 )  THEN  ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+          j_int = m !ice
+          k_int = n !liquid
+       ELSE
+          j_int = n
+          k_int = m
+       ENDIF
+       x_j = cell_particles(i,j,k)%particles(j_int)%mass_water / cell_particles(i,j,k)%particles(j_int)%weight
+       x_k = cell_particles(i,j,k)%particles(k_int)%mass_water / cell_particles(i,j,k)%particles(k_int)%weight
+!
+!--    Fall velocities
+       v_k = cell_particles(i,j,k)%particles(k_int)%w_sedi
+       v_j = cell_particles(i,j,k)%particles(j_int)%w_sedi
+!
+!--    Droplet and ice radius
+       r_k   = ( cell_particles(i,j,k)%particles(k_int)%mass_water / cell_particles(i,j,k)%particles(k_int)%weight / ( 4.0_real64 / 3.0_real64 * pi * rho_liq ) )**0.33333333333_real64
+       r_j   = ( cell_particles(i,j,k)%particles(j_int)%axis_a**2 * cell_particles(i,j,k)%particles(j_int)%axis_c)**0.33333333_real64
+!
+!--    Aspect ratio of ice particle
+       phi_j = cell_particles(i,j,k)%particles(j_int)%axis_c / cell_particles(i,j,k)%particles(j_int)%axis_a
+!
+!--    Area of circumscribed ellipse of ice particle
+       Ace_j = pi * cell_particles(i,j,k)%particles(j_int)%axis_a * MAX( cell_particles(i,j,k)%particles(j_int)%axis_a, cell_particles(i,j,k)%particles(j_int)%axis_c )
+!
+!--    True area of ice particle, (5) and (6) in Shima et al. (2020)
+       A_j   = Ace_j * ( cell_particles(i,j,k)%particles(j_int)%density / rho_ice )**EXP(-phi_j)
+!
+!--    Geometric cross section area, (38) in Shima et al. (2020)
+       A_rime = pi * ( cell_particles(i,j,k)%particles(j_int)%axis_a + r_k ) * ( MAX( cell_particles(i,j,k)%particles(j_int)%axis_a, cell_particles(i,j,k)%particles(j_int)%axis_c ) + r_k ) &
+                - ( Ace_j - A_j )
+!
+!--    Determine riming efficiency, (39) - (41) in Shima et al. (2020)
+       IF ( v_j .LT. v_k )  THEN
+!
+!--       Ratio of ice particle radius to droplet radius
+          pp = r_j / r_k
+!
+!--       Reynolds number of the droplet
+          N_Re = v_k * 2.0_real64 * r_k / ( muelq / host_fields%density%values(1,1,k) )
+!
+!--       Cunningham slip correction factor for ice particle
+          lambda = 6.62E-6_real64 * 1.0E-2_real64 ! mean free path, conversion from cm to m
+          C_SC   = 1.0_real64 + 1.26_real64 * lambda / r_j
+!
+!--       Stokes impaction parameter
+          N_St   = pp**2 * cell_particles(i,j,k)%particles(j_int)%density * N_Re * C_SC / ( 9.0_real64 * host_fields%density%values(1,1,k) )
+!
+!--       Get riming efficiency
+          E_rime = E_BG74(pp,N_Re,N_St)
+
+       ELSE
+!
+!--       Ratio of droplet radius to ice radius
+          pp = r_k / r_j
+!
+!--       Reynolds number of the ice particle
+          N_Re = v_j * 2.0_real64 * r_j / ( muelq / host_fields%density%values(1,1,k) )
+!
+!--       Mixed Froude number
+          N_Fr = ( v_j - v_k ) * v_k / ( ggr * MAX( cell_particles(i,j,k)%particles(j_int)%axis_a, cell_particles(i,j,k)%particles(j_int)%axis_c ) )
+!
+!--       Reynolds number of ice columns
+          N_Re_columns = v_j * 2.0_real64 * cell_particles(i,j,k)%particles(j_int)%axis_a / ( muelq / host_fields%density%values(1,1,k) )
+!
+!--       Get riming efficiency
+          IF ( phi_j .LE. 1.0_real64 )  THEN
+             E_rime = phi_j * E_BG74(pp,N_Re,N_Fr) + ( 1.0_real64 - phi_j ) * E_EM17_plates(N_Re,N_Fr)
+          ELSE
+             E_rime = ( 1.0_real64 / phi_j ) * E_BG74(pp,N_Re,N_Fr) + ( 1.0_real64 - ( 1.0_real64 / phi_j ) ) * E_EM17_columns(N_Re_columns,N_Fr)
+          ENDIF
+
+       ENDIF
+!
+!--    Cober and List (1993) riming efficiency
+       ! N_St     = 2.0 * rho_liq * ABS( v_j - v_k ) * r_k**2 / ( 9.0 * ( muelq / host_fields%density%values(1,1,k) ) * MAX( cell_particles(i,j,k)%particles(j_int)%axis_a, cell_particles(i,j,k)%particles(j_int)%axis_c ) )
+       ! E_rime = MAX( 0.0, 0.55 * LOG10( 2.51 * N_St ) )
+!
+!--    Riming kernel, (37) in Shima et al. (2020)
+       KK_rime = E_rime * A_rime * ABS( v_j - v_k )
+!
+!--    Probability of aggregation
+       p_crit = MAX( cell_particles(i,j,k)%particles(n)%weight, cell_particles(i,j,k)%particles(m)%weight ) / REAL(grid_state%dV(k), KIND=real64) * KK_rime * time_step
+!
+!--    Collision probability needs to be upscaled if the LSM method is used.
+       IF ( config_state%switch_linear_sampling_collection )  THEN
+          half_n_particles = FLOOR( n_particles / 2.0_real64 )
+          p_crit           = p_crit * n_particles * ( n_particles - 1.0_real64 ) / ( half_n_particles * 2.0_real64 )
+       ENDIF
+!
+!--    Multiple collisions are not possible for riming!
+       IF ( p_crit .GT. randomu(parallel_state%parallel%rank+1) )  THEN
+
+!--    First, need to check for droplet shattering (which cannot occur simultaneously with riming)
+          IF ((config_state%switch_ds) .and. ((.not. config_state%switch_d2) .or. (config_state%switch_d2 .and. (x_j .le. x_k))) .and. (tabs_LCM(i,j,k) .ge. 248.16_real64) .and. (tabs_LCM(i,j,k) .le. 270.16_real64)) THEN !Case where liquid droplet is larger than ice crystal - mode 1
+            dsmode = 1
+            IF (TRIM(config_state%ds_param) .EQ. "Phillips") THEN
+               CALL ds_phillips(i,j,k,k_int,tabs_LCM(i,j,k),nfrag_tot, nfrag_b)
+               nfrag_s = nfrag_tot - nfrag_b
+            ELSEIF (TRIM(config_state%ds_param) .EQ. "Lachapelle") THEN
+               CALL ds_lachapelle(i,j,k,k_int,tabs_LCM(i,j,k),nfrag_tot)
+            ELSEIF (TRIM(config_state%ds_param) .EQ. "Lauber") THEN
+               CALL ds_lauber(i,j,k,k_int,tabs_LCM(i,j,k),nfrag_tot)
+            ENDIF
+          ELSEIF((config_state%switch_d2) .and. (x_j .gt. x_k) .and. (r_k .gt. 7.5e-5_real64)) THEN !Case where ice crystal is larger than liquid droplet - mode 2 (droplet must also be at least 0.15 mm diameter according to Phillips et al. (2018))
+            dsmode = 2
+            CALL ds2(i,j,k,j_int,k_int,tabs_LCM(i,j,k),nfrag_tot,nfrag_liq)
+          ENDIF
+          IF (nfrag_tot .gt. 0) THEN !Freezing fragmentation occurred - no riming
+             check_collection = .FALSE.
+             IF(dsmode .eq. 1) THEN
+               check_shattering = .TRUE.
+             ELSEIF(dsmode .eq. 2) THEN
+               check_d2 = .TRUE.
+             ELSE
+               print*, "LCM ERROR! FRAGMENTS FROM SHATTERING DETECTED BUT SHATTERING IS NEITHER MODE 1 NOR MODE 2!!"
+             ENDIF
+             p_crit = 0.0_real64
+          ELSE
+            check_collection = .TRUE.  ! collections will take place
+            check_shattering = .FALSE.
+            p_crit = 1.0_real64
+          ENDIF
+       ENDIF
+    ENDIF
+   END SUBROUTINE determine_riming
 END MODULE lcm_collision

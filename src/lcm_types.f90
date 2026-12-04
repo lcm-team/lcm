@@ -123,6 +123,7 @@ module lcm_types
       logical :: switch_icebreak = .true.
       logical :: switch_rs = .false.
       logical :: switch_ds = .true.
+      logical :: switch_d2 = .false.
       logical :: switch_moving_source = .false.
       logical :: switch_diskice_sizethresh = .true.
       logical :: switch_steady_aerosol = .false.
