@@ -1,4 +1,4 @@
-!> Port of SAM micro_coll.f90 lines 1-2317, retaining SAM names and layout.
+!> Port of SAM micro_coll.f90 lines 1-2491, retaining SAM names and layout.
 !! Reference commit: d19664a04378bd35552f529326369fc45b297495
 !! Helper bodies will follow micro_collision in the same order as SAM.
 !! Incomplete source port: not included in the build or called by lcm_advance.
@@ -1381,12 +1381,12 @@ CONTAINS
 
  SUBROUTINE update_icebreak_phillips(n,m,i,j,k)
    USE iso_fortran_env, ONLY: real64
-   USE lcm_particle_state, ONLY: cell_particles, tabs_LCM => cell_tabs_lcm, &
+   USE lcm_particle_state, ONLY: cell_particles, &
                                 ERFI => inverse_error_function_approx
    USE lcm_random, ONLY: randomu
    USE lcm_parallel_state, ONLY: parallel_state
    USE lcm_parameters, ONLY: pi, rho_ice
-   USE lcm_microphysics_state, ONLY: icebreak_number, icebrk_prof
+   USE lcm_microphysics_state, ONLY: icebreak_number, icebrk_prof, tabs_LCM
 
    IMPLICIT NONE
 
@@ -1651,12 +1651,12 @@ CONTAINS
 
  SUBROUTINE update_icebreak_sullivan(n,m,i,j,k)
    USE iso_fortran_env, ONLY: real64
-   USE lcm_particle_state, ONLY: cell_particles, tabs_LCM => cell_tabs_lcm, &
+   USE lcm_particle_state, ONLY: cell_particles, &
                                 t_frz => ice_freezing_temperature
    USE lcm_config_state, ONLY: config_state
    USE lcm_parallel_state, ONLY: parallel_state
    USE lcm_parameters, ONLY: pi, rho_ice
-   USE lcm_microphysics_state, ONLY: icebreak_number, icebrk_prof
+   USE lcm_microphysics_state, ONLY: icebreak_number, icebrk_prof, tabs_LCM
 
    IMPLICIT NONE
 
@@ -2059,10 +2059,11 @@ END SUBROUTINE update_icebreak_sullivan
  SUBROUTINE determine_riming(m,n,i,j,k,n_particles,check_collection,check_shattering,check_d2,p_crit,nfrag_tot,nfrag_b,nfrag_s,nfrag_liq,time_step)
 
     USE iso_fortran_env, ONLY: real64
-    USE lcm_particle_state, ONLY: cell_particles, tabs_LCM => cell_tabs_lcm
+    USE lcm_particle_state, ONLY: cell_particles
     USE lcm_config_state, ONLY: config_state
     USE lcm_grid_state, ONLY: grid_state
     USE lcm_host_fields, ONLY: host_fields
+    USE lcm_microphysics_state, ONLY: tabs_LCM
     USE lcm_parallel_state, ONLY: parallel_state
     USE lcm_random, ONLY: randomu
     USE lcm_parameters, ONLY: pi, rho_liq, rho_ice, muelq => molecular_viscosity_air, &
@@ -2221,4 +2222,177 @@ END SUBROUTINE update_icebreak_sullivan
        ENDIF
     ENDIF
    END SUBROUTINE determine_riming
+
+ SUBROUTINE update_shattering(m,n,i,j,k,nfrag_tot,nfrag_b,nfrag_s)
+
+    USE iso_fortran_env, ONLY: real64
+    USE lcm_particle_state, ONLY: cell_particles, qsatw => qsatw_liquid
+    USE lcm_grid_state, ONLY: grid_state
+    USE lcm_host_fields, ONLY: host_fields
+    USE lcm_parameters, ONLY: pi, rho_ice, fac_fus
+    USE lcm_microphysics_state, ONLY: shattering_number, ds_prof, tabs_LCM, qv_LCM, &
+                                     absolute_supersaturation, last_temperature, &
+                                     relative_supersaturation
+
+    IMPLICIT NONE
+
+    REAL(real64)                 ::  Nfrag, dqf, tinymass, remicemass, fragradius, &
+                             mindiff, phi, x_k
+   !  INTEGER              ::  j_int, k_int
+    INTEGER, INTENT(IN)  ::  m, n, i, j, k, nfrag_tot, nfrag_b, nfrag_s
+   !  INTEGER              ::  p, MinN
+    INTEGER(KIND=8)      ::  collnum, p, MinN, j_int, k_int
+
+   collnum = MIN(cell_particles(i,j,k)%particles(n)%weight, cell_particles(i,j,k)%particles(m)%weight)
+   IF (cell_particles(i,j,k)%particles(n)%particle_type .lt. 0) THEN
+      j_int = n !ice
+      k_int = m !liquid
+   ELSE
+      j_int = m !ice
+      k_int = n !liquid
+   ENDIF
+   x_k = cell_particles(i,j,k)%particles(k_int)%mass_water / cell_particles(i,j,k)%particles(k_int)%weight
+
+   IF ((nfrag_s .gt. 0) .and. (nfrag_b .gt. 0)) THEN !Fragmentation occurred with small fragments
+      MinN = -1
+      tinymass = pi/6._real64*rho_ice*(1E-6_real64)**3
+      mindiff = 1 !kg. Minimum difference in mass (per particle) between fragments and ice particles in gridbox
+      !Search for other ice particles in the grid box to assign the small fragments to
+      DO p = 1, cell_particles(i,j,k)%count !Yes, this is a double loop, but it should only trigger seldomly
+         IF ((ABS(cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight - tinymass) .lt. mindiff) .and. (cell_particles(i,j,k)%particles(p)%particle_type .lt. 0) .and. &
+         (cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight/tinymass .lt. 5) .and. (cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight/tinymass .gt. 0.5_real64)) THEN !Merge with another particle in gridbox
+            mindiff = ABS(cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight - tinymass)
+            MinN = p
+         ENDIF
+      END DO
+      IF (MinN .gt. 0) THEN !Found an appropriate particle within the gridbox which the fragments can merge to
+         ! totfrzmass = totfrzmass + tinymass*nfrag_s*collnum
+         phi = cell_particles(i,j,k)%particles(MinN)%axis_c/cell_particles(i,j,k)%particles(MinN)%axis_a !Set aspect ratio of fragments to the same as that of the merging particle, for simplicity
+         cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + tinymass*nfrag_s*collnum
+         cell_particles(i,j,k)%particles(MinN)%density = rho_ice !Set all particles as solid ice. This should almost certainly be the case anyway for small ice
+         cell_particles(i,j,k)%particles(MinN)%weight = cell_particles(i,j,k)%particles(MinN)%weight + nfrag_s*collnum
+         cell_particles(i,j,k)%particles(MinN)%axis_a = (3*cell_particles(i,j,k)%particles(MinN)%mass_water/(4*pi*rho_ice*cell_particles(i,j,k)%particles(MinN)%weight*phi))**(1._real64/3._real64)
+         cell_particles(i,j,k)%particles(MinN)%axis_c = cell_particles(i,j,k)%particles(MinN)%axis_a*phi
+         !For simplicity, we'll assume that these ice fragments are pure water vapor, without any trace gases, CCN, or IN, so they don't affect the quantities of these species in the merged particle
+         cell_particles(i,j,k)%particles(k_int)%mass_water = cell_particles(i,j,k)%particles(k_int)%mass_water - tinymass*nfrag_s*collnum
+         !Now, need to transfer the number of water droplets which actually collided (and froze and shattered)
+         !into the ice phase
+         MinN = -1
+         remicemass = cell_particles(i,j,k)%particles(k_int)%mass_water / (cell_particles(i,j,k)%particles(k_int)%weight * (nfrag_b+1))
+         fragradius = (3.0_real64 * remicemass / (4.0_real64 * pi * rho_ice))**(0.3333333_real64)
+         mindiff = 1
+         DO p = 1, cell_particles(i,j,k)%count
+            IF ((ABS(cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight - remicemass) .lt. mindiff) .and. (cell_particles(i,j,k)%particles(p)%particle_type .lt. 0) .and. &
+            (cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight/remicemass .lt. 5) .and. (cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight/remicemass .gt. 0.5_real64)) THEN !Merge with another particle in gridbox
+               mindiff = ABS(cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight - remicemass)
+               MinN = p
+            ENDIF
+         END DO
+         IF (MinN .gt. 0 .and. (collnum .lt. cell_particles(i,j,k)%particles(k_int)%weight)) THEN !Found a matching particle for large fragments
+            ! totfrzmass = totfrzmass + remicemass * (nfrag_b + 1) * collnum
+            phi = cell_particles(i,j,k)%particles(MinN)%axis_c/cell_particles(i,j,k)%particles(MinN)%axis_a
+            phi = (phi*(cell_particles(i,j,k)%particles(MinN)%axis_c*cell_particles(i,j,k)%particles(MinN)%axis_a**2)*(cell_particles(i,j,k)%particles(MinN)%weight) + 1.0_real64*fragradius**3*(nfrag_b+1)*collnum)/((cell_particles(i,j,k)%particles(MinN)%axis_c*cell_particles(i,j,k)%particles(MinN)%axis_a**2)*(cell_particles(i,j,k)%particles(MinN)%weight) + 1.0_real64*fragradius**3*(nfrag_b+1)*collnum)
+            !Assuming the fragments have an aspect ratio of 1
+            cell_particles(i,j,k)%particles(MinN)%density = (cell_particles(i,j,k)%particles(MinN)%density*cell_particles(i,j,k)%particles(MinN)%mass_water + rho_ice*remicemass*(nfrag_b+1)*collnum)/(cell_particles(i,j,k)%particles(MinN)%mass_water+remicemass*(nfrag_b+1)*collnum)
+            cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + remicemass*(nfrag_b+1)*collnum
+            cell_particles(i,j,k)%particles(MinN)%weight = cell_particles(i,j,k)%particles(MinN)%weight + (nfrag_b+1)*collnum
+            cell_particles(i,j,k)%particles(MinN)%axis_c = (3._real64*cell_particles(i,j,k)%particles(MinN)%mass_water*phi**2/(4._real64*pi*cell_particles(i,j,k)%particles(MinN)%density*cell_particles(i,j,k)%particles(MinN)%weight))**(1._real64/3._real64)
+            cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c/phi
+            cell_particles(i,j,k)%particles(k_int)%mass_water = cell_particles(i,j,k)%particles(k_int)%mass_water - remicemass * (nfrag_b+1) * collnum
+            cell_particles(i,j,k)%particles(k_int)%weight = cell_particles(i,j,k)%particles(k_int)%weight - collnum
+         ELSEIF (MinN .lt. 0 .and. (collnum .lt. cell_particles(i,j,k)%particles(k_int)%weight)) THEN !No matching particle found - merge large ice fragments with colliding ice particle j
+            phi = cell_particles(i,j,k)%particles(j_int)%axis_c/cell_particles(i,j,k)%particles(j_int)%axis_a
+            phi = (phi*(cell_particles(i,j,k)%particles(j_int)%axis_c*cell_particles(i,j,k)%particles(j_int)%axis_a**2)*(cell_particles(i,j,k)%particles(j_int)%weight) + 1.0_real64*fragradius**3*(nfrag_b+1)*collnum)/((cell_particles(i,j,k)%particles(j_int)%axis_c*cell_particles(i,j,k)%particles(j_int)%axis_a**2)*(cell_particles(i,j,k)%particles(j_int)%weight) + 1.0_real64*fragradius**3*(nfrag_b+1)*collnum)
+            !Assuming the fragments have an aspect ratio of 1
+            cell_particles(i,j,k)%particles(j_int)%density = (cell_particles(i,j,k)%particles(j_int)%density*cell_particles(i,j,k)%particles(j_int)%mass_water + rho_ice*remicemass*(nfrag_b+1)*collnum)/(cell_particles(i,j,k)%particles(j_int)%mass_water+remicemass*(nfrag_b+1)*collnum)
+            cell_particles(i,j,k)%particles(j_int)%mass_water = cell_particles(i,j,k)%particles(j_int)%mass_water + remicemass*(nfrag_b+1)*collnum
+            cell_particles(i,j,k)%particles(j_int)%weight = cell_particles(i,j,k)%particles(j_int)%weight + (nfrag_b+1)*collnum
+            cell_particles(i,j,k)%particles(j_int)%axis_c = (3._real64*cell_particles(i,j,k)%particles(j_int)%mass_water*phi**2/(4._real64*pi*cell_particles(i,j,k)%particles(j_int)%density*cell_particles(i,j,k)%particles(j_int)%weight))**(1._real64/3._real64)
+            cell_particles(i,j,k)%particles(j_int)%axis_a = cell_particles(i,j,k)%particles(j_int)%axis_c/phi
+            cell_particles(i,j,k)%particles(k_int)%mass_water = cell_particles(i,j,k)%particles(k_int)%mass_water - remicemass * (nfrag_b+1) * collnum
+            cell_particles(i,j,k)%particles(k_int)%weight = cell_particles(i,j,k)%particles(k_int)%weight - collnum
+         ELSE !Particle k has a lower multiplicity than particle j - assign all fragments to particle k
+            cell_particles(i,j,k)%particles(k_int)%density = rho_ice
+            cell_particles(i,j,k)%particles(k_int)%axis_a = (3 * cell_particles(i,j,k)%particles(k_int)%mass_water / (4* pi * cell_particles(i,j,k)%particles(k_int)%weight * rho_ice))**(0.33333333_real64)
+            cell_particles(i,j,k)%particles(k_int)%axis_c = cell_particles(i,j,k)%particles(k_int)%axis_a
+            cell_particles(i,j,k)%particles(k_int)%weight = cell_particles(i,j,k)%particles(k_int)%weight * (nfrag_b+1)
+            cell_particles(i,j,k)%particles(k_int)%particle_type = -1*ABS(cell_particles(i,j,k)%particles(k_int)%particle_type)
+            cell_particles(i,j,k)%particles(k_int)%cold_fraction = 1.0_real64
+         ENDIF
+         !This isn't (nfrag_b+1)*collnum since we're just removing the number of particles which were affected by the collision
+      ELSEIF (MinN .lt. 0 .and. (collnum .lt. cell_particles(i,j,k)%particles(k_int)%weight)) THEN !No matching particle found - merge all ice fragments with colliding ice particle j
+         remicemass = cell_particles(i,j,k)%particles(k_int)%mass_water / (cell_particles(i,j,k)%particles(k_int)%weight * (nfrag_tot+1))
+         fragradius = (3.0_real64 * remicemass / (4.0_real64 * pi * rho_ice))**(0.3333333_real64)
+         phi = cell_particles(i,j,k)%particles(j_int)%axis_c/cell_particles(i,j,k)%particles(j_int)%axis_a
+         phi = (phi*(cell_particles(i,j,k)%particles(j_int)%axis_c*cell_particles(i,j,k)%particles(j_int)%axis_a**2)*(cell_particles(i,j,k)%particles(j_int)%weight) + 1.0_real64*fragradius**3*(nfrag_tot+1)*collnum)/((cell_particles(i,j,k)%particles(j_int)%axis_c*cell_particles(i,j,k)%particles(j_int)%axis_a**2)*(cell_particles(i,j,k)%particles(j_int)%weight) + 1.0_real64*fragradius**3*(nfrag_tot+1)*collnum)
+         !Assuming the fragments have an aspect ratio of 1
+         cell_particles(i,j,k)%particles(j_int)%density = (cell_particles(i,j,k)%particles(j_int)%density*cell_particles(i,j,k)%particles(j_int)%mass_water + rho_ice*remicemass*(nfrag_tot+1)*collnum)/(cell_particles(i,j,k)%particles(j_int)%mass_water+remicemass*(nfrag_tot+1)*collnum)
+         cell_particles(i,j,k)%particles(j_int)%mass_water = cell_particles(i,j,k)%particles(j_int)%mass_water + remicemass*(nfrag_tot+1)*collnum
+         cell_particles(i,j,k)%particles(j_int)%weight = cell_particles(i,j,k)%particles(j_int)%weight + (nfrag_tot+1)*collnum
+         cell_particles(i,j,k)%particles(j_int)%axis_c = (3._real64*cell_particles(i,j,k)%particles(j_int)%mass_water*phi**2/(4._real64*pi*cell_particles(i,j,k)%particles(j_int)%density*cell_particles(i,j,k)%particles(j_int)%weight))**(1._real64/3._real64)
+         cell_particles(i,j,k)%particles(j_int)%axis_a = cell_particles(i,j,k)%particles(j_int)%axis_c/phi
+         cell_particles(i,j,k)%particles(k_int)%mass_water = cell_particles(i,j,k)%particles(k_int)%mass_water - remicemass * (nfrag_tot+1) * collnum
+         cell_particles(i,j,k)%particles(k_int)%weight = cell_particles(i,j,k)%particles(k_int)%weight - collnum
+      ELSE !Particle k has a lower multiplicity than particle j - assign all fragments to particle k
+         remicemass = cell_particles(i,j,k)%particles(k_int)%mass_water / (cell_particles(i,j,k)%particles(k_int)%weight * (nfrag_tot+1))
+         cell_particles(i,j,k)%particles(k_int)%density = rho_ice
+         cell_particles(i,j,k)%particles(k_int)%axis_a = (3 * cell_particles(i,j,k)%particles(k_int)%mass_water / (4* pi * cell_particles(i,j,k)%particles(k_int)%weight * rho_ice))**(0.33333333_real64)
+         cell_particles(i,j,k)%particles(k_int)%axis_c = cell_particles(i,j,k)%particles(k_int)%axis_a
+         cell_particles(i,j,k)%particles(k_int)%weight = cell_particles(i,j,k)%particles(k_int)%weight * (nfrag_tot+1)
+         cell_particles(i,j,k)%particles(k_int)%particle_type = -1*ABS(cell_particles(i,j,k)%particles(k_int)%particle_type)
+         cell_particles(i,j,k)%particles(k_int)%cold_fraction = 1.0_real64
+      ENDIF
+
+   ELSE !fragmentation, but without one size category of fragments
+      MinN = -1
+      remicemass = cell_particles(i,j,k)%particles(k_int)%mass_water / (cell_particles(i,j,k)%particles(k_int)%weight * (nfrag_tot+1))
+      fragradius = (3.0_real64 * remicemass / (4.0_real64 * pi * rho_ice))**(0.3333333_real64)
+      mindiff = 1
+      DO p = 1, cell_particles(i,j,k)%count
+         IF ((ABS(cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight - remicemass) .lt. mindiff) .and. (cell_particles(i,j,k)%particles(p)%particle_type .lt. 0) .and. &
+         (cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight/remicemass .lt. 5) .and. (cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight/remicemass .gt. 0.5_real64)) THEN !Merge with another particle in gridbox
+            mindiff = ABS(cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight - remicemass)
+            MinN = p
+         ENDIF
+      END DO
+      IF (MinN .gt. 0 .and. (collnum .lt. cell_particles(i,j,k)%particles(k_int)%weight)) THEN !Found a matching particle for fragments
+         ! totfrzmass = totfrzmass + remicemass * (nfrag_b + 1) * collnum
+         phi = cell_particles(i,j,k)%particles(MinN)%axis_c/cell_particles(i,j,k)%particles(MinN)%axis_a
+         phi = (phi*(cell_particles(i,j,k)%particles(MinN)%axis_c*cell_particles(i,j,k)%particles(MinN)%axis_a**2)*(cell_particles(i,j,k)%particles(MinN)%weight) + 1.0_real64*fragradius**3*(nfrag_tot + 1)*collnum)/((cell_particles(i,j,k)%particles(MinN)%axis_c*cell_particles(i,j,k)%particles(MinN)%axis_a**2)*(cell_particles(i,j,k)%particles(MinN)%weight) + 1.0_real64*fragradius**3*(nfrag_tot + 1)*collnum)
+         !Assuming the fragments have an aspect ratio of 1
+         cell_particles(i,j,k)%particles(MinN)%density = (cell_particles(i,j,k)%particles(MinN)%density*cell_particles(i,j,k)%particles(MinN)%mass_water + rho_ice*remicemass*(nfrag_tot + 1)*collnum)/(cell_particles(i,j,k)%particles(MinN)%mass_water+remicemass*(nfrag_tot + 1)*collnum)
+         cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + remicemass*(nfrag_tot + 1)*collnum
+         cell_particles(i,j,k)%particles(MinN)%weight = cell_particles(i,j,k)%particles(MinN)%weight + (nfrag_tot + 1)*collnum
+         cell_particles(i,j,k)%particles(MinN)%axis_c = (3._real64*cell_particles(i,j,k)%particles(MinN)%mass_water*phi**2/(4._real64*pi*cell_particles(i,j,k)%particles(MinN)%density*cell_particles(i,j,k)%particles(MinN)%weight))**(1._real64/3._real64)
+         cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c/phi
+         cell_particles(i,j,k)%particles(k_int)%mass_water = cell_particles(i,j,k)%particles(k_int)%mass_water - remicemass * (nfrag_tot+1) * collnum
+         cell_particles(i,j,k)%particles(k_int)%weight = cell_particles(i,j,k)%particles(k_int)%weight - collnum
+      ELSEIF (MinN .lt. 0 .and. (collnum .lt. cell_particles(i,j,k)%particles(k_int)%weight)) THEN !No matching particle found - merge large ice fragments with colliding ice particle j
+         phi = cell_particles(i,j,k)%particles(j_int)%axis_c/cell_particles(i,j,k)%particles(j_int)%axis_a
+         phi = (phi*(cell_particles(i,j,k)%particles(j_int)%axis_c*cell_particles(i,j,k)%particles(j_int)%axis_a**2)*(cell_particles(i,j,k)%particles(j_int)%weight) + 1.0_real64*fragradius**3*(nfrag_tot + 1)*collnum)/((cell_particles(i,j,k)%particles(j_int)%axis_c*cell_particles(i,j,k)%particles(j_int)%axis_a**2)*(cell_particles(i,j,k)%particles(j_int)%weight) + 1.0_real64*fragradius**3*(nfrag_tot + 1)*collnum)
+         !Assuming the fragments have an aspect ratio of 1
+         cell_particles(i,j,k)%particles(j_int)%density = (cell_particles(i,j,k)%particles(j_int)%density*cell_particles(i,j,k)%particles(j_int)%mass_water + rho_ice*remicemass*(nfrag_tot + 1)*collnum)/(cell_particles(i,j,k)%particles(j_int)%mass_water+remicemass*(nfrag_tot + 1)*collnum)
+         cell_particles(i,j,k)%particles(j_int)%mass_water = cell_particles(i,j,k)%particles(j_int)%mass_water + remicemass*(nfrag_tot + 1)*collnum
+         cell_particles(i,j,k)%particles(j_int)%weight = cell_particles(i,j,k)%particles(j_int)%weight + (nfrag_tot + 1)*collnum
+         cell_particles(i,j,k)%particles(j_int)%axis_c = (3._real64*cell_particles(i,j,k)%particles(j_int)%mass_water*phi**2/(4._real64*pi*cell_particles(i,j,k)%particles(j_int)%density*cell_particles(i,j,k)%particles(j_int)%weight))**(1._real64/3._real64)
+         cell_particles(i,j,k)%particles(j_int)%axis_a = cell_particles(i,j,k)%particles(j_int)%axis_c/phi
+         cell_particles(i,j,k)%particles(k_int)%mass_water = cell_particles(i,j,k)%particles(k_int)%mass_water - remicemass * (nfrag_tot+1) * collnum
+         cell_particles(i,j,k)%particles(k_int)%weight = cell_particles(i,j,k)%particles(k_int)%weight - collnum
+      ELSE !Particle k has lower multiplicity than particle j - assign all fragments to particle k
+         cell_particles(i,j,k)%particles(k_int)%density = rho_ice
+         cell_particles(i,j,k)%particles(k_int)%axis_a = (3 * cell_particles(i,j,k)%particles(k_int)%mass_water / (4* pi * cell_particles(i,j,k)%particles(k_int)%weight * rho_ice))**(0.33333333_real64)
+         cell_particles(i,j,k)%particles(k_int)%axis_c = cell_particles(i,j,k)%particles(k_int)%axis_a
+         cell_particles(i,j,k)%particles(k_int)%weight = cell_particles(i,j,k)%particles(k_int)%weight * (nfrag_tot+1)
+         cell_particles(i,j,k)%particles(k_int)%particle_type = -1*ABS(cell_particles(i,j,k)%particles(k_int)%particle_type)
+         cell_particles(i,j,k)%particles(k_int)%cold_fraction = 1.0_real64
+      ENDIF
+   ENDIF
+   ds_prof(k) = ds_prof(k) + INT((nfrag_tot+1)*collnum, KIND=8)
+   shattering_number(i,j,k) = shattering_number(i,j,k) + INT((nfrag_tot + 1)*collnum, KIND=8)
+   tabs_LCM(i,j,k)             = tabs_LCM(i,j,k) + ( fac_fus * (x_k*collnum) ) / ( REAL(grid_state%dV(k), KIND=real64) * host_fields%density%values(1,1,k) )
+   absolute_supersaturation(i,j,k)      = qv_LCM(i,j,k) - qsatw( tabs_LCM(i,j,k), host_fields%pressure%values(1,1,k) ) !absolute supersaturation
+   last_temperature(i,j,k)   = tabs_LCM(i,j,k) ! temperature at last timestep
+   relative_supersaturation(i,j,k)    = absolute_supersaturation(i,j,k) / qsatw( tabs_LCM(i,j,k), host_fields%pressure%values(1,1,k) ) !relative supersaturation
+
+ END SUBROUTINE update_shattering
 END MODULE lcm_collision
