@@ -8,7 +8,7 @@ module lcm_output
                      nf90_create, nf90_open, nf90_close, nf90_def_dim,              &
                      nf90_put_att, nf90_def_var, nf90_def_var_fill, nf90_put_var,   &
                      NF90_NOERR, NF90_NETCDF4, NF90_WRITE, NF90_COLLECTIVE,         &
-                     NF90_GLOBAL, NF90_FLOAT, NF90_FILL
+                     NF90_GLOBAL, NF90_FLOAT, NF90_NOFILL
 
    use lcm_types,          only: lcm_grid_t
    use lcm_grid_state,     only: grid_state
@@ -72,7 +72,7 @@ contains
       len_global_y = grid_state%grid%ny_global
       len_global_z = grid_state%grid%nz
 
-      fill_value = -999.0
+      fill_value = -999.0_real32
 
       !> root process creates the netCDF4 file and defines the dims, vars, attrs...
 
@@ -136,6 +136,7 @@ contains
       !> write variable values to created variables in parallel with all node heads
 
       start_time = MPI_Wtime()
+
       call nc_wrap(nf90_open(path=trim(filename), mode=NF90_WRITE, ncid=ncid,    &
                              comm=parallel_state%internode%communicator%MPI_Val, &
                              info=MPI_INFO_NULL%MPI_Val))
@@ -147,7 +148,6 @@ contains
                           parallel_state%internode%rank, len_node_x,    &
                           len_global_x, len_global_y, len_global_z)
 
-      call MPI_Barrier(parallel_state%internode%communicator, ierr)
 
       call nc_wrap(nf90_inq_varid(ncid, 'qv', varid_qv))
       call nc_wrap(nf90_var_par_access(ncid, varid_qv, NF90_COLLECTIVE))
@@ -157,8 +157,9 @@ contains
                           len_global_x, len_global_y, len_global_z)
 
       call nc_wrap(nf90_close(ncid))
+
       end_time = MPI_Wtime()
-      print *, 'finished writing intranode data to disk in', end_time - start_time, 's'
+      print *, 'finished writing from node head to file in', end_time - start_time, 's'
 
    end subroutine lcm_write_global_3d_fields
 
@@ -221,7 +222,7 @@ contains
       call nc_wrap(nf90_put_att(ncid=ncid, varid=varid,   &
                                 name='units',             &
                                 values=units))
-      call nc_wrap(nf90_def_var_fill(ncid, varid, NF90_FILL, fill_value))
+      call nc_wrap(nf90_def_var_fill(ncid, varid, NF90_NOFILL, 0.0_real64))
    end subroutine nc_def_var
 
    !> wrapper routine for writing 3d values to a netcdf variable
