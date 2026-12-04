@@ -1,4 +1,4 @@
-!> Port of SAM micro_coll.f90 lines 1-1863, retaining SAM names and layout.
+!> Port of SAM micro_coll.f90 lines 1-2149, retaining SAM names and layout.
 !! Reference commit: d19664a04378bd35552f529326369fc45b297495
 !! Helper bodies will follow micro_collision in the same order as SAM.
 !! Incomplete source port: not included in the build or called by lcm_advance.
@@ -1771,4 +1771,288 @@ CONTAINS
    icebrk_prof(k) = icebrk_prof(k) + INT(collnum*Nfrag, KIND=8)
 
 END SUBROUTINE update_icebreak_sullivan
+
+ SUBROUTINE update_aggregation(n,m,i,j,k)
+
+    USE iso_fortran_env, ONLY: real64
+    USE lcm_particle_state, ONLY: cell_particles, t_frz => ice_freezing_temperature
+    USE lcm_config_state, ONLY: config_state
+    USE lcm_parallel_state, ONLY: parallel_state
+    USE lcm_parameters, ONLY: pi, rho_ice
+    USE lcm_microphysics_state, ONLY: aggregation_mass, agg_prof
+
+    IMPLICIT NONE
+
+    INTEGER, INTENT(IN) :: n, m, i, j, k
+    INTEGER             :: j_int, k_int, intype
+
+    REAL(real64) :: rho_apparent, rho_max, rho_min, V_j, V_k, V_max, x_j, &
+            x_k, xrm, xrn, aaxis, caxis, xn, xm, xsn, xsm, sfc_in
+    REAL(real64), DIMENSION(4) :: xim, xin
+
+    REAL(real64), PARAMETER :: rho_crit = 10.0_real64 ! in kg/m3, critical ice density
+!
+!-- Check for the larger ice crystal such that j > k
+    IF ( MAX(cell_particles(i,j,k)%particles(n)%axis_a,cell_particles(i,j,k)%particles(n)%axis_c) .GT. &
+         MAX(cell_particles(i,j,k)%particles(m)%axis_a,cell_particles(i,j,k)%particles(m)%axis_c) )  THEN
+       j_int = n !larger
+       k_int = m !smaller
+    ELSE
+       j_int = m !larger
+       k_int = n !smaller
+    ENDIF
+    x_j = cell_particles(i,j,k)%particles(j_int)%mass_water / cell_particles(i,j,k)%particles(j_int)%weight
+    x_k = cell_particles(i,j,k)%particles(k_int)%mass_water / cell_particles(i,j,k)%particles(k_int)%weight
+!
+!-- Volumina of particles (before (26) in Shima et al. (2020))
+    V_j = 4.0_real64 / 3.0_real64 * pi * cell_particles(i,j,k)%particles(j_int)%axis_a**2 * cell_particles(i,j,k)%particles(j_int)%axis_c
+    V_k = 4.0_real64 / 3.0_real64 * pi * cell_particles(i,j,k)%particles(k_int)%axis_a**2 * cell_particles(i,j,k)%particles(k_int)%axis_c
+!
+!-- Estimate maximum density of aggregate
+    rho_max  = ( x_j + x_k ) / ( V_j + V_k )
+!
+!-- Update axes for plates (c < a) first, then columns (c > a). It is assumed
+!-- that the maximum dimension will be preserved during aggregation.
+    IF ( cell_particles(i,j,k)%particles(j_int)%axis_c / cell_particles(i,j,k)%particles(j_int)%axis_a .LE. 1.0_real64 )  THEN
+!
+!--    Maximum volume of aggregate
+       V_max = 4.0_real64 / 3.0_real64 * pi * cell_particles(i,j,k)%particles(j_int)%axis_a**2 * &
+               ( cell_particles(i,j,k)%particles(j_int)%axis_c + MIN( cell_particles(i,j,k)%particles(k_int)%axis_a, cell_particles(i,j,k)%particles(k_int)%axis_c ) )
+!
+!--    Minimum density of aggregate, (61) in Shima et al. (2020)
+       rho_min = ( x_j + x_k ) / V_max
+!
+!--    New apparent density of aggregate, (62) in Shima et al. (2020)
+       rho_apparent = ( ( rho_ice - rho_max ) * rho_max + &
+                        ( rho_max - rho_crit ) * rho_min  &
+                      ) / ( rho_ice - rho_crit )
+!
+!--    A-axis of aggregate (kept)
+       aaxis = cell_particles(i,j,k)%particles(j_int)%axis_a
+!
+!--    C-axis of aggregate, (63) in Shima et al. (2020)
+       caxis = ( x_j + x_k ) / ( 4.0_real64 / 3.0_real64 * pi * rho_apparent * aaxis**2 )
+
+    ELSE !column
+!
+!--    Maximum volume of aggregate
+       V_max = 4.0_real64 / 3.0_real64 * pi * cell_particles(i,j,k)%particles(j_int)%axis_c * &
+               ( cell_particles(i,j,k)%particles(j_int)%axis_a + MIN( cell_particles(i,j,k)%particles(k_int)%axis_a, cell_particles(i,j,k)%particles(k_int)%axis_c ) ) * &
+               MAX( cell_particles(i,j,k)%particles(j_int)%axis_a, cell_particles(i,j,k)%particles(k_int)%axis_a, cell_particles(i,j,k)%particles(k_int)%axis_c )
+!
+!--    Minimum density of aggregate, (61) in Shima et al. (2020)
+       rho_min = ( x_j + x_k ) / V_max
+!
+!--    New apparent density if aggregate, (62) in Shima et al. (2020)
+       rho_apparent = ( ( rho_ice - rho_max ) * rho_max + &
+                        ( rho_max - rho_crit ) * rho_min  &
+                      ) / ( rho_ice - rho_crit )
+!
+!--    C-axis of aggregate (kept)
+       caxis = cell_particles(i,j,k)%particles(j_int)%axis_c
+!
+!--    A-axis of aggregate, (70) in Shima et al. (2020)
+       aaxis = SQRT( ( x_j + x_k ) / ( 4.0_real64 / 3.0_real64 * pi * rho_apparent * caxis ) )
+
+    ENDIF
+!
+!-- Compute mass of superdroplets n and m
+    xn = cell_particles(i,j,k)%particles(n)%mass_water / cell_particles(i,j,k)%particles(n)%weight
+    xm = cell_particles(i,j,k)%particles(m)%mass_water / cell_particles(i,j,k)%particles(m)%weight
+!
+!-- Compute aerosol mass of superdroplet n and m
+    xsn = cell_particles(i,j,k)%particles(n)%mass_aero / cell_particles(i,j,k)%particles(n)%weight
+    xsm = cell_particles(i,j,k)%particles(m)%mass_aero / cell_particles(i,j,k)%particles(m)%weight
+!
+!-- Compute IN surface area of superdroplets n and m
+    xin = cell_particles(i,j,k)%particles(n)%in_surface_area / cell_particles(i,j,k)%particles(n)%weight
+    xim = cell_particles(i,j,k)%particles(m)%in_surface_area / cell_particles(i,j,k)%particles(m)%weight
+!
+!-- Compute rimed water mass of superdroplet n and m
+    xrn = cell_particles(i,j,k)%particles(n)%rimed_mass / cell_particles(i,j,k)%particles(n)%weight
+    xrm = cell_particles(i,j,k)%particles(m)%rimed_mass / cell_particles(i,j,k)%particles(m)%weight
+!
+!-- Each droplet of the super-droplet with the smaller weighting
+!-- factor collects one droplet of the super-droplet with the larger
+!-- weighting factor
+    IF ( cell_particles(i,j,k)%particles(n)%weight .LT. cell_particles(i,j,k)%particles(m)%weight )  THEN
+
+       cell_particles(i,j,k)%particles(n)%mass_water  = REAL( cell_particles(i,j,k)%particles(n)%mass_water + cell_particles(i,j,k)%particles(n)%weight * xm, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%mass_water  = REAL( cell_particles(i,j,k)%particles(m)%mass_water - cell_particles(i,j,k)%particles(n)%weight * xm, KIND=real64 )
+
+       cell_particles(i,j,k)%particles(n)%mass_aero  = REAL( cell_particles(i,j,k)%particles(n)%mass_aero + cell_particles(i,j,k)%particles(n)%weight * xsm, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%mass_aero  = REAL( cell_particles(i,j,k)%particles(m)%mass_aero - cell_particles(i,j,k)%particles(n)%weight * xsm, KIND=real64 )
+
+       cell_particles(i,j,k)%particles(n)%in_surface_area = &
+       REAL( cell_particles(i,j,k)%particles(n)%in_surface_area + cell_particles(i,j,k)%particles(n)%weight * xim, KIND=real64)
+       cell_particles(i,j,k)%particles(m)%in_surface_area  = &
+       REAL( cell_particles(i,j,k)%particles(m)%in_surface_area - cell_particles(i,j,k)%particles(n)%weight * xim, KIND=real64)
+
+       cell_particles(i,j,k)%particles(m)%weight = cell_particles(i,j,k)%particles(m)%weight - cell_particles(i,j,k)%particles(n)%weight
+      !
+      !--    If true, particle n has or will get IN due to this interaction
+      IF (cell_particles(i,j,k)%particles(m)%particle_type .EQ. -2 )  THEN ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         cell_particles(i,j,k)%particles(n)%particle_type = -2 ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         IF (.not. config_state%flag_escapein) THEN
+            DO intype = 1,4
+               sfc_in = cell_particles(i,j,k)%particles(n)%in_surface_area(intype) / REAL(cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+               cell_particles(i,j,k)%particles(n)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(n)%freezing_temperature, t_frz(intype, sfc_in, parallel_state%parallel%rank+1))
+            END DO
+         ELSE
+            cell_particles(i,j,k)%particles(n)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(n)%freezing_temperature, cell_particles(i,j,k)%particles(m)%freezing_temperature)
+         ENDIF
+      ENDIF
+!
+!--    Update of monomer number
+       cell_particles(i,j,k)%particles(n)%n_monomer = cell_particles(i,j,k)%particles(n)%n_monomer + cell_particles(i,j,k)%particles(m)%n_monomer
+!
+!--    Update of rimed water mass
+       cell_particles(i,j,k)%particles(n)%rimed_mass  = REAL( cell_particles(i,j,k)%particles(n)%rimed_mass + cell_particles(i,j,k)%particles(n)%weight * xrm, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%rimed_mass  = REAL( cell_particles(i,j,k)%particles(m)%rimed_mass - cell_particles(i,j,k)%particles(n)%weight * xrm, KIND=real64 )
+!
+!--    Update of axes and densities
+       cell_particles(i,j,k)%particles(n)%density  = REAL( rho_apparent, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%axis_a  = REAL( aaxis, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%axis_c  = REAL( caxis, KIND=real64 )
+!
+!--    Aggregation profile
+       IF ( cell_particles(i,j,k)%particles(n)%n_monomer .GT. 10 )  THEN ! new aggregate is snow ( number monomers > 10 )
+          IF ( cell_particles(i,j,k)%particles(n)%n_monomer - cell_particles(i,j,k)%particles(m)%n_monomer .LE. 10  .AND.  cell_particles(i,j,k)%particles(m)%n_monomer .LE. 10 )  THEN ! n and m were ice before aggregation
+             agg_prof(k) = agg_prof(k) + ( xm + xn ) * cell_particles(i,j,k)%particles(n)%weight
+             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + (xm + xn) * cell_particles(i,j,k)%particles(n)%weight
+          ENDIF
+          IF ( cell_particles(i,j,k)%particles(m)%n_monomer .LE. 10 )  THEN ! m was ice before aggregation
+             agg_prof(k) = agg_prof(k) + xm * cell_particles(i,j,k)%particles(n)%weight
+             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + xm * cell_particles(i,j,k)%particles(n)%weight
+          ENDIF
+          IF ( cell_particles(i,j,k)%particles(n)%n_monomer - cell_particles(i,j,k)%particles(m)%n_monomer .LE. 10 )  THEN ! n was ice before aggregation
+             agg_prof(k) = agg_prof(k) + xn * cell_particles(i,j,k)%particles(n)%weight
+             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + xn * cell_particles(i,j,k)%particles(n)%weight
+          ENDIF
+       ENDIF
+
+    ELSEIF ( cell_particles(i,j,k)%particles(m)%weight .LT. cell_particles(i,j,k)%particles(n)%weight )  THEN
+
+       cell_particles(i,j,k)%particles(m)%mass_water = REAL( cell_particles(i,j,k)%particles(m)%mass_water + cell_particles(i,j,k)%particles(m)%weight * xn, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%mass_water = REAL( cell_particles(i,j,k)%particles(n)%mass_water - cell_particles(i,j,k)%particles(m)%weight * xn, KIND=real64 )
+
+       cell_particles(i,j,k)%particles(m)%mass_aero = REAL( cell_particles(i,j,k)%particles(m)%mass_aero + cell_particles(i,j,k)%particles(m)%weight * xsn, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%mass_aero = REAL( cell_particles(i,j,k)%particles(n)%mass_aero - cell_particles(i,j,k)%particles(m)%weight * xsn, KIND=real64 )
+
+       cell_particles(i,j,k)%particles(m)%in_surface_area = &
+       REAL (cell_particles(i,j,k)%particles(m)%in_surface_area + cell_particles(i,j,k)%particles(m)%weight * xin, KIND=real64)
+       cell_particles(i,j,k)%particles(n)%in_surface_area = &
+       REAL (cell_particles(i,j,k)%particles(n)%in_surface_area - cell_particles(i,j,k)%particles(m)%weight * xin, KIND=real64)
+
+       cell_particles(i,j,k)%particles(n)%weight = cell_particles(i,j,k)%particles(n)%weight - cell_particles(i,j,k)%particles(m)%weight
+      !
+      !--    If true, particle m has or will get IN due to this interaction
+      IF (cell_particles(i,j,k)%particles(n)%particle_type .EQ. -2 )  THEN ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         cell_particles(i,j,k)%particles(m)%particle_type = -2 ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         IF (.not. config_state%flag_escapein) THEN
+            DO intype = 1,4
+               sfc_in = cell_particles(i,j,k)%particles(m)%in_surface_area(intype) / REAL(cell_particles(i,j,k)%particles(m)%weight, KIND=real64)
+               cell_particles(i,j,k)%particles(m)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(m)%freezing_temperature, t_frz(intype, sfc_in, parallel_state%parallel%rank+1))
+            END DO
+         ELSE
+            cell_particles(i,j,k)%particles(m)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(m)%freezing_temperature, cell_particles(i,j,k)%particles(n)%freezing_temperature)
+         ENDIF
+      ENDIF
+!
+!--    Update of monomer number
+       cell_particles(i,j,k)%particles(m)%n_monomer = cell_particles(i,j,k)%particles(m)%n_monomer + cell_particles(i,j,k)%particles(n)%n_monomer
+!
+!--    Update of rimed water mass
+       cell_particles(i,j,k)%particles(m)%rimed_mass  = REAL( cell_particles(i,j,k)%particles(m)%rimed_mass + cell_particles(i,j,k)%particles(m)%weight * xrn, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%rimed_mass  = REAL( cell_particles(i,j,k)%particles(n)%rimed_mass - cell_particles(i,j,k)%particles(m)%weight * xrn, KIND=real64 )
+!
+!--    Update of axes and densities
+       cell_particles(i,j,k)%particles(m)%density  = REAL( rho_apparent, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%axis_a  = REAL( aaxis, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%axis_c  = REAL( caxis, KIND=real64 )
+!
+!--    Aggregation profile
+       IF ( cell_particles(i,j,k)%particles(m)%n_monomer .GT. 10 )  THEN ! new aggregate is snow ( number monomers > 10 )
+          IF ( cell_particles(i,j,k)%particles(m)%n_monomer - cell_particles(i,j,k)%particles(n)%n_monomer .LE. 10  .AND.  cell_particles(i,j,k)%particles(n)%n_monomer .LE. 10 )  THEN ! n and m were ice before aggregation
+             agg_prof(k) = agg_prof(k) + ( xm + xn ) * cell_particles(i,j,k)%particles(m)%weight
+             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + ( xm + xn ) * cell_particles(i,j,k)%particles(m)%weight
+          ENDIF
+          IF ( cell_particles(i,j,k)%particles(n)%n_monomer .LE. 10 )  THEN ! n was ice before aggregation
+             agg_prof(k) = agg_prof(k) + xn * cell_particles(i,j,k)%particles(m)%weight
+             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + xn * cell_particles(i,j,k)%particles(m)%weight
+          ENDIF
+          IF ( cell_particles(i,j,k)%particles(m)%n_monomer - cell_particles(i,j,k)%particles(n)%n_monomer .LE. 10 )  THEN ! m was ice before aggregation
+             agg_prof(k) = agg_prof(k) + xm * cell_particles(i,j,k)%particles(m)%weight
+             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + xm * cell_particles(i,j,k)%particles(m)%weight
+          ENDIF
+       ENDIF
+!
+!-- If the weighting factors are equal or the droplets of the same superdroplet collide,
+!-- the resultant droplet and aerosol mass is distributed evenly on the two interacting
+!-- computational particles.
+    ELSEIF ( cell_particles(i,j,k)%particles(n)%weight .EQ. cell_particles(i,j,k)%particles(m)%weight )  THEN
+
+       cell_particles(i,j,k)%particles(n)%weight = FLOOR( cell_particles(i,j,k)%particles(n)%weight / 2.0_real64, KIND=8 )
+       cell_particles(i,j,k)%particles(m)%weight = cell_particles(i,j,k)%particles(m)%weight - cell_particles(i,j,k)%particles(n)%weight
+
+       cell_particles(i,j,k)%particles(n)%mass_water = REAL(( xn + xm ) * cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+       cell_particles(i,j,k)%particles(m)%mass_water = REAL(( xn + xm ) * cell_particles(i,j,k)%particles(m)%weight, KIND=real64)
+
+       cell_particles(i,j,k)%particles(n)%mass_aero = REAL(( xsn + xsm ) * cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+       cell_particles(i,j,k)%particles(m)%mass_aero = REAL(( xsn + xsm ) * cell_particles(i,j,k)%particles(m)%weight, KIND=real64)
+
+       cell_particles(i,j,k)%particles(n)%in_surface_area = REAL((xin + xim) * cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+       cell_particles(i,j,k)%particles(m)%in_surface_area = REAL((xin + xim) * cell_particles(i,j,k)%particles(m)%weight, KIND=real64)
+      !
+      !--    If true, particle n and m will get IN due to this interaction
+      IF ( cell_particles(i,j,k)%particles(n)%particle_type .EQ. -2  .OR.  cell_particles(i,j,k)%particles(m)%particle_type .EQ. -2 )  THEN ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         cell_particles(i,j,k)%particles(n)%particle_type = -2 ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         cell_particles(i,j,k)%particles(m)%particle_type = -2 ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         IF (.not. config_state%flag_escapein) THEN
+            DO intype = 1,4
+               sfc_in = cell_particles(i,j,k)%particles(n)%in_surface_area(intype) / REAL(cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+               cell_particles(i,j,k)%particles(n)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(n)%freezing_temperature, t_frz(intype, sfc_in, parallel_state%parallel%rank+1))
+               cell_particles(i,j,k)%particles(m)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(m)%freezing_temperature, t_frz(intype, sfc_in, parallel_state%parallel%rank+1))
+            ENDDO
+         ELSE
+            cell_particles(i,j,k)%particles(n)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(n)%freezing_temperature, cell_particles(i,j,k)%particles(m)%freezing_temperature)
+            cell_particles(i,j,k)%particles(m)%freezing_temperature = cell_particles(i,j,k)%particles(n)%freezing_temperature
+         ENDIF
+      ENDIF
+!
+!--    Aggregation profile (calculation needs to be placed here because of changes in n and m particle)
+       IF ( cell_particles(i,j,k)%particles(n)%n_monomer + cell_particles(i,j,k)%particles(m)%n_monomer .GT. 10 )  THEN ! new aggregate is snow ( number monomers > 10 )
+          IF ( cell_particles(i,j,k)%particles(m)%n_monomer .LE. 10  .AND.  cell_particles(i,j,k)%particles(n)%n_monomer .LE. 10 )  THEN ! n and m were ice before aggregation
+             agg_prof(k) = agg_prof(k) + ( xm + xn ) * cell_particles(i,j,k)%particles(m)%weight
+             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + ( xm + xn ) * cell_particles(i,j,k)%particles(m)%weight
+          ENDIF
+          IF ( cell_particles(i,j,k)%particles(n)%n_monomer .LE. 10  .AND.  cell_particles(i,j,k)%particles(m)%n_monomer .GT. 10 )  THEN ! n was ice before aggregation
+             agg_prof(k) = agg_prof(k) + xn * cell_particles(i,j,k)%particles(m)%weight
+             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + xn * cell_particles(i,j,k)%particles(m)%weight
+          ENDIF
+          IF ( cell_particles(i,j,k)%particles(m)%n_monomer .LE. 10  .AND.  cell_particles(i,j,k)%particles(n)%n_monomer .GT. 10 )  THEN ! m was ice before aggregation
+             agg_prof(k) = agg_prof(k) + xm * cell_particles(i,j,k)%particles(m)%weight
+             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + xm * cell_particles(i,j,k)%particles(m)%weight
+          ENDIF
+       ENDIF
+!
+!--    Update of monomer number
+       cell_particles(i,j,k)%particles(n)%n_monomer = cell_particles(i,j,k)%particles(n)%n_monomer + cell_particles(i,j,k)%particles(m)%n_monomer
+       cell_particles(i,j,k)%particles(m)%n_monomer = cell_particles(i,j,k)%particles(n)%n_monomer
+!
+!--    Update of rimed water mass
+       cell_particles(i,j,k)%particles(m)%rimed_mass  = REAL(( xrn + xrm ) * cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+       cell_particles(i,j,k)%particles(n)%rimed_mass  = REAL(( xrn + xrm ) * cell_particles(i,j,k)%particles(m)%weight, KIND=real64)
+!
+!--    Update of axes and densities
+       cell_particles(i,j,k)%particles(m)%density  = REAL( rho_apparent, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%density  = REAL( rho_apparent, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%axis_a  = REAL( aaxis, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%axis_a  = REAL( aaxis, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%axis_c  = REAL( caxis, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%axis_c  = REAL( caxis, KIND=real64 )
+
+    ENDIF
+
+ END SUBROUTINE update_aggregation
 END MODULE lcm_collision
