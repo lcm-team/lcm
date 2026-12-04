@@ -51,6 +51,7 @@ contains
                   mouth = exp(-((rm - 0.24d0)/w)**2) * 0.5d0*(1.0d0 - tanh((vp - 0.02d0)/w))
 
                   f = outline + eyes + mouth + 0.2d0*u + 0.1d0*v + 0.1d0*real(k-1, real64)/real(grid_state%grid%nz, real64)
+                  f = min(max(f, 0.0d0), 1.0d0)
                   field_state%qv(i,j,k) = field_state%qv(i,j,k) + f * 1.0e-4
                enddo
             enddo
