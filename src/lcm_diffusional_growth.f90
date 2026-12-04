@@ -15,13 +15,14 @@ module lcm_diffusional_growth
                              molecular_viscosity_air, thermal_conductivity_air, &
                              water_vapor_diffusivity_air, &
                              surface_tension_water, latent_heat_condensation, &
-                             alpha_mordy, r_act
+                             alpha_mordy, r_act, fac_cond
    use lcm_config_state, only: config_state
    use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
    use lcm_microphysics_state, only: lcm_get_cell_mean_history, &
       lcm_reset_condensation_diagnostics, &
-      lcm_add_condensation_diagnostics
+      lcm_add_condensation_diagnostics, tabs_LCM, qv_LCM, &
+      absolute_supersaturation, relative_supersaturation, last_temperature
    use lcm_particle_state, only: cell_particles, &
                                  particle_aerosol_radius, particle_bfactor, &
                                  cell_tabs_lcm
@@ -41,7 +42,8 @@ contains
    !!
    !! `current_step` is SAM's `nstep` counterpart and is used only for its
    !! configured initial supersaturation cap. The host fields are inputs and
-   !! remain unchanged.
+   !! remain unchanged. The caller prepares the shared working fields once
+   !! before running physical processes.
    subroutine lcm_apply_diffusional_growth(time_step, current_step)
       real(real64), intent(in) :: time_step
       integer, intent(in) :: current_step
@@ -80,6 +82,7 @@ contains
       real(real64) :: qsatw_pre, esatw_pre, c_liq_pre, a_liq_pre
       real(real64) :: thermal_conductivity, vapor_diffusivity
       real(real64) :: alpha_factor
+      real(real64) :: water_mass_before, dql
 
       count = cell_particles(i,j,k)%count
       if (count == 0) return
@@ -113,6 +116,7 @@ contains
          alpha_factor = 0.0_real64
       endif
 
+      water_mass_before = sum(cell_particles(i,j,k)%particles(1:count)%mass_water)
       if (config_state%switch_lem_micro) then
          call apply_lem_condensation_cell(i, j, k, count, time_step, &
             temperature, pressure, air_density, dry_air_density, cell_volume, qsatw_pre, &
@@ -125,6 +129,15 @@ contains
             thermal_conductivity, vapor_diffusivity)
       endif
 
+      ! SAM micro_condensation updates the cell after all particle growth.
+      dql = sum(cell_particles(i,j,k)%particles(1:count)%mass_water) - water_mass_before
+      qv_LCM(i,j,k) = qv_LCM(i,j,k) - dql / (cell_volume * air_density)
+      tabs_LCM(i,j,k) = tabs_LCM(i,j,k) + fac_cond * dql / (cell_volume * air_density)
+      absolute_supersaturation(i,j,k) = qv_LCM(i,j,k) - &
+         qsatw_liquid(tabs_LCM(i,j,k), pressure)
+      last_temperature(i,j,k) = tabs_LCM(i,j,k)
+      relative_supersaturation(i,j,k) = absolute_supersaturation(i,j,k) / &
+         qsatw_liquid(tabs_LCM(i,j,k), pressure)
    end subroutine micro_condensation_cell
 
    !> Apply cell-mean supersaturation depletion and growth for non-LEM mode.
@@ -165,8 +178,8 @@ contains
          pre_liq = a_liq_pre * 4.0_real64 * pi * c_liq_pre / &
                    (qsatw_pre * dry_air_density * cell_volume)
          tau = 1.0_real64 / (pre_liq * dsd_liq)
-         eta_dyn = host_fields%qv%values(i,j,k) - qsatw(temperature, pressure)
-         eta_last = previous_qv - qsatw(previous_temperature, previous_pressure)
+         eta_dyn = qv_LCM(i,j,k) - qsatw_liquid(temperature, pressure)
+         eta_last = previous_qv - qsatw_liquid(previous_temperature, previous_pressure)
          forcing = (eta_dyn - eta_last) / time_step
          mean_absolute_supersaturation = mean_supersaturation( &
             eta_last, forcing, tau, time_step)
