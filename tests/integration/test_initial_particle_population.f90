@@ -266,6 +266,8 @@ contains
 
       call assert_true(cell_particles(i,j,k)%particles(n)%weight > 0_int64, &
                        "particle weight")
+      call assert_true(cell_particles(i,j,k)%particles(n)%cold_fraction == 0.0_real64, &
+                       "initial particle has no previously frozen mass")
       call assert_true(cell_particles(i,j,k)%particles(n)%mass_aero > 0.0_real64, &
                        "particle aerosol mass")
       call assert_particle_position(i, j, k, n)

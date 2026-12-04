@@ -106,6 +106,7 @@ module lcm_types
       logical :: switch_collection = .true.
       logical :: switch_linear_sampling_collection = .true.
       logical :: switch_breakup = .true.
+      logical :: flag_escapein = .false.
       logical :: switch_analytical_micro = .false.
       logical :: switch_lem_micro = .true.
       logical :: switch_koehler_micro = .true.
@@ -122,6 +123,7 @@ module lcm_types
       logical :: switch_icebreak = .true.
       logical :: switch_rs = .false.
       logical :: switch_ds = .true.
+      logical :: switch_d2 = .false.
       logical :: switch_moving_source = .false.
       logical :: switch_diskice_sizethresh = .true.
       logical :: switch_steady_aerosol = .false.
@@ -253,6 +255,8 @@ module lcm_types
       real(real64) :: axis_c = 0.0_real64
       real(real64) :: density = 0.0_real64
       real(real64) :: rimed_mass = 0.0_real64
+      ! SAM var(iFF): mass fraction that has ever been frozen.
+      real(real64) :: cold_fraction = 0.0_real64
       real(real64) :: freezing_temperature = 0.0_real64
       real(real64) :: in_surface_area(4) = 0.0_real64
       real(real64) :: aerosol_portions(4) = 0.0_real64
