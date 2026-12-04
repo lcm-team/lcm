@@ -19,6 +19,7 @@ module lcm_microphysics_state
    public :: breakup_number, breakup_number_profile
    public :: coalescence_mass, coal_prof, aut_prof, acc_prof
    public :: icebreak_number, icebrk_prof
+   public :: aggregation_mass, agg_prof
 
    real(real64), allocatable :: transported_temperature(:,:,:)
    real(real64), allocatable :: transported_pressure(:,:,:)
@@ -36,6 +37,7 @@ module lcm_microphysics_state
    real(real64), allocatable :: coalescence_mass(:,:,:)
    real(real64), allocatable :: coal_prof(:), aut_prof(:), acc_prof(:)
    real(real64), allocatable :: icebreak_number(:,:,:), icebrk_prof(:)
+   real(real64), allocatable :: aggregation_mass(:,:,:), agg_prof(:)
 
 contains
 
@@ -87,6 +89,9 @@ contains
       allocate(icebreak_number(nx,ny,nz), icebrk_prof(nz))
       icebreak_number = 0.0_real64
       icebrk_prof = 0.0_real64
+      allocate(aggregation_mass(nx,ny,nz), agg_prof(nz))
+      aggregation_mass = 0.0_real64
+      agg_prof = 0.0_real64
    end subroutine lcm_initialize_microphysics_state
 
    !> Return the host-supplied transported previous state for non-LEM growth.
