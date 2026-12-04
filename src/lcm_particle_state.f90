@@ -7,11 +7,13 @@
 !! the existing particles.
 module lcm_particle_state
    use iso_fortran_env, only: int64, real64
+   use lcm_microphysics_state, only: cell_tabs_lcm, cell_absolute_temperature, &
+                                    qsatw_liquid, esatw_liquid
    use lcm_config_state, only: config_state
    use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
-   use lcm_parameters, only: epsv, fac_cond, gravity, molecular_weight_water, pi, &
-                             rho_liq, rv, specific_heat_dry_air, surface_tension_water
+   use lcm_parameters, only: fac_cond, molecular_weight_water, pi, &
+                             rho_liq, rv, surface_tension_water
    use lcm_particle_location, only: lcm_locate_particle_cell
    use lcm_exchange_directions, only: lcm_exchange_direction_from_offset, &
                                       lcm_exchange_direction_for_phase, &
@@ -1435,30 +1437,6 @@ contains
       enddo
    end subroutine initialize_equilibrium_liquid_state
 
-   real(real64) function cell_tabs_lcm(i, j, k) result(tabs_lcm)
-      integer, intent(in) :: i
-      integer, intent(in) :: j
-      integer, intent(in) :: k
-
-      ! SAM-LCM diagnoses tabs_LCM as liquid-water static energy minus gamaz.
-      tabs_lcm = host_fields%static_energy%values(i,j,k) - cell_gamaz(k)
-   end function cell_tabs_lcm
-
-   real(real64) function cell_absolute_temperature(i, j, k, tabs_lcm) result(temperature)
-      integer, intent(in) :: i
-      integer, intent(in) :: j
-      integer, intent(in) :: k
-      real(real64), intent(in) :: tabs_lcm
-
-      temperature = tabs_lcm + cell_gamaz(k)
-   end function cell_absolute_temperature
-
-   real(real64) function cell_gamaz(k) result(gamaz)
-      integer, intent(in) :: k
-
-      gamaz = gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
-   end function cell_gamaz
-
    real(real64) function particle_aerosol_radius(i, j, k, n) result(r_aero)
       integer, intent(in) :: i
       integer, intent(in) :: j
@@ -1562,24 +1540,6 @@ contains
          real(config_state%molecular_weight_aero(i_mode), real64) * &
          molecular_weight_water / (rho_liq * 4.0_real64 * pi / 3.0_real64)
    end function bfactor_coefficient
-
-   real(real64) function qsatw_liquid(temperature, pressure) result(qsatw)
-      real(real64), intent(in) :: temperature
-      real(real64), intent(in) :: pressure
-
-      real(real64) :: e
-
-      e = esatw_liquid(temperature)
-      qsatw = epsv * e / max(pressure - e, 1.0_real64)
-   end function qsatw_liquid
-
-   real(real64) function esatw_liquid(temperature) result(esatw)
-      real(real64), intent(in) :: temperature
-
-      esatw = 610.94_real64 * &
-         exp(17.625_real64 * (temperature - 273.15_real64) / &
-             max(temperature - 30.11_real64, 1.0_real64))
-   end function esatw_liquid
 
    subroutine ice_type_probabilities(in_typeprobs)
       real(real64), intent(out) :: in_typeprobs(4)
