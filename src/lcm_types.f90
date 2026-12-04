@@ -7,8 +7,13 @@ module lcm_types
 
    public :: lcm_grid_t
    public :: lcm_config_t
-   public :: lcm_field_state_t
+   public :: lcm_var_t
+   public :: lcm_host_fields_t
    public :: lcm_particle_t
+   public :: liquid_no_in
+   public :: liquid_with_in
+   public :: ice_no_in
+   public :: ice_with_in
    public :: lcm_particle_mpi_message_t
    public :: lcm_particle_cell_t
    public :: lcm_init_grid
@@ -17,6 +22,12 @@ module lcm_types
    public :: timer_toc_ifc
    public :: lcm_timer_tic
    public :: lcm_timer_toc
+
+   ! SAM-LCM iTYPE encoding: sign is phase, magnitude records IN membership.
+   integer, parameter :: liquid_no_in = 1
+   integer, parameter :: liquid_with_in = 2
+   integer, parameter :: ice_no_in = -1
+   integer, parameter :: ice_with_in = -2
 
    type :: lcm_grid_t
       ! Physical structured-grid geometry only. MPI rank topology is derived
@@ -96,10 +107,10 @@ module lcm_types
       logical :: switch_linear_sampling_collection = .true.
       logical :: switch_breakup = .true.
       logical :: switch_analytical_micro = .false.
-      logical :: switch_radiation_micro = .false.
       logical :: switch_lem_micro = .true.
       logical :: switch_koehler_micro = .true.
-      logical :: switch_ffc_micro = .false.
+      logical :: switch_variable_therco = .false.
+      logical :: switch_variable_diffelq = .false.
       logical :: switch_steady_pichamber = .false.
       logical :: switch_cloud_tracking = .false.
       logical :: switch_phase_sources = .true.
@@ -165,33 +176,54 @@ module lcm_types
       character(len=8) :: icebreak_param = 'Phillips'
    end type lcm_config_t
 
-   type :: lcm_field_state_t
-      real(real64), pointer :: u(:,:,:) => null()
-      real(real64), pointer :: v(:,:,:) => null()
-      real(real64), pointer :: w(:,:,:) => null()
-      real(real64), pointer :: static_energy(:,:,:) => null()
-      real(real64), pointer :: temperature(:,:,:) => null()
-      real(real64), pointer :: qv(:,:,:) => null()
-      real(real64), pointer :: cloud_liquid(:,:,:) => null()
-      real(real64), pointer :: pressure(:) => null()
-      real(real64), pointer :: density(:) => null()
+   !> Owned values with their physical output description.
+   type :: lcm_var_t
+      real(real64), allocatable :: values(:,:,:)
+      character(len=64) :: var_name = ''
+      character(len=120) :: long_name = ''
+      character(len=32) :: units = ''
+      character(len=8) :: dimensions(3) = ''
+      ! An unconfigured shape cannot match any actual array shape.
+      integer :: expected_shape(3) = -1
+   end type lcm_var_t
 
-      logical :: u_is_attached = .false.
-      logical :: v_is_attached = .false.
-      logical :: w_is_attached = .false.
-      logical :: static_energy_is_attached = .false.
-      logical :: temperature_is_attached = .false.
-      logical :: qv_is_attached = .false.
-      logical :: cloud_liquid_is_attached = .false.
-      logical :: pressure_is_attached = .false.
-      logical :: density_is_attached = .false.
-   end type lcm_field_state_t
+   !> Atmospheric inputs. Metadata is initialized once, independently of values.
+   !! Empty dimension names identify unused singleton storage axes.
+   type :: lcm_host_fields_t
+      type(lcm_var_t) :: u = lcm_var_t( &
+         var_name="u", long_name="Air velocity in x direction", units="m s-1", &
+         dimensions=[character(len=8) :: "x_face", "y", "z"])
+      type(lcm_var_t) :: v = lcm_var_t( &
+         var_name="v", long_name="Air velocity in y direction", units="m s-1", &
+         dimensions=[character(len=8) :: "x", "y_face", "z"])
+      type(lcm_var_t) :: w = lcm_var_t( &
+         var_name="w", long_name="Air velocity in z direction", units="m s-1", &
+         dimensions=[character(len=8) :: "x", "y", "z_face"])
+      type(lcm_var_t) :: static_energy = lcm_var_t( &
+         var_name="static_energy", long_name="Dry static energy in temperature units", units="K", &
+         dimensions=[character(len=8) :: "x", "y", "z"])
+      type(lcm_var_t) :: qv = lcm_var_t( &
+         var_name="qv", long_name="Water vapor mixing ratio per unit dry-air mass", units="kg kg-1", &
+         dimensions=[character(len=8) :: "x", "y", "z"])
+      type(lcm_var_t) :: cloud_liquid = lcm_var_t( &
+         var_name="cloud_liquid", long_name="Cloud liquid water", units="kg kg-1", &
+         dimensions=[character(len=8) :: "x", "y", "z"])
+      type(lcm_var_t) :: pressure = lcm_var_t( &
+         var_name="pressure", long_name="Air pressure", units="Pa", &
+         dimensions=[character(len=8) :: "", "", "z"])
+      type(lcm_var_t) :: density = lcm_var_t( &
+         var_name="density", long_name="Air density", units="kg m-3", &
+         dimensions=[character(len=8) :: "", "", "z"])
+      type(lcm_var_t) :: dry_air_density = lcm_var_t( &
+         var_name="dry_air_density", long_name="Dry-air density", units="kg m-3", &
+         dimensions=[character(len=8) :: "x", "y", "z"])
+   end type lcm_host_fields_t
 
    type :: lcm_particle_t
       ! SAM-LCM ivar(iA), ivar(iID), and ivar(iTYPE).
       integer(int64) :: weight = 0_int64
       integer(int64) :: id = 0_int64
-      integer :: particle_type = 0
+      integer :: particle_type = liquid_no_in
 
       ! SAM-LCM motion var(iX:iWsgs). Cell ownership remains the primary
       ! location, but these fields preserve the current velocity-advection path.

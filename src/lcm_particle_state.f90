@@ -8,10 +8,10 @@
 module lcm_particle_state
    use iso_fortran_env, only: int64, real64
    use lcm_config_state, only: config_state
-   use lcm_field_state, only: field_state
+   use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
-   use lcm_parameters, only: epsv, fac_cond, molecular_weight_water, pi, &
-                             rho_liq, rv, surface_tension_water
+   use lcm_parameters, only: epsv, fac_cond, gravity, molecular_weight_water, pi, &
+                             rho_liq, rv, specific_heat_dry_air, surface_tension_water
    use lcm_particle_location, only: lcm_locate_particle_cell
    use lcm_exchange_directions, only: lcm_exchange_direction_from_offset, &
                                       lcm_exchange_direction_for_phase, &
@@ -36,7 +36,9 @@ module lcm_particle_state
                                      lcm_particle_migration_t
    use lcm_particle_properties, only: lcm_particle_radius
    use lcm_types, only: lcm_particle_cell_t, lcm_particle_mpi_message_t, &
-                        lcm_particle_t, lcm_timer_tic, lcm_timer_toc
+                        lcm_particle_t, lcm_timer_tic, lcm_timer_toc, &
+                        liquid_no_in, &
+                        liquid_with_in
    use lcm_user, only: lcm_user_init_particles
    use lcm_velocity_interpolation, only: lcm_interpolate_particle_velocity
    use lcm_random, only: randomu
@@ -46,6 +48,8 @@ module lcm_particle_state
    private
 
    public :: cell_particles
+   public :: particle_aerosol_radius
+   public :: particle_bfactor
    public :: lcm_allocate_particle_cells
    public :: lcm_add_particle
    public :: lcm_move_particle
@@ -68,9 +72,10 @@ module lcm_particle_state
    public :: cell_tabs_lcm
    public :: cell_absolute_temperature
    public :: qsatw_liquid
+   public :: esatw_liquid
    public :: inverse_error_function_approx
    public :: ice_freezing_temperature
-   type(lcm_particle_cell_t), allocatable, protected, save :: cell_particles(:,:,:)
+   type(lcm_particle_cell_t), allocatable, save :: cell_particles(:,:,:)
    type(lcm_particle_t), allocatable, save :: aerosol_initialization_template(:)
    integer(int64), protected, save :: n_step_id = 0_int64
    integer(int64), protected, save :: n_id = 0_int64
@@ -89,11 +94,10 @@ module lcm_particle_state
       type(lcm_particle_migration_t), allocatable :: entries(:)
    end type lcm_particle_cell_migration_plan_t
 
-   integer, parameter :: liquid_particle_type = 1
-   integer, parameter :: ice_nucleating_particle_type = 2
    integer, parameter :: n_inv_cdf = 50000000
 
 contains
+
 
    subroutine lcm_allocate_particle_cells(initial_capacity_per_cell, &
                                           initial_capacity_vertical_levels)
@@ -151,9 +155,21 @@ contains
 
       call require_particle_cells_allocated()
       call validate_cell_index(i, j, k)
+      call require_valid_particle_mass(particle)
 
       call append_particle_to_cell(cell_particles(i,j,k), particle)
    end subroutine lcm_add_particle
+
+   subroutine require_valid_particle_mass(particle)
+      type(lcm_particle_t), intent(in) :: particle
+
+      if (particle%weight <= 0_int64) then
+         error stop 'LCM particle requires positive multiplicity'
+      endif
+      if (.not. (particle%mass_water >= 0.0_real64)) then
+         error stop 'LCM particle requires nonnegative water mass'
+      endif
+   end subroutine require_valid_particle_mass
 
    subroutine lcm_remove_particle(i, j, k, particle_index)
       integer, intent(in) :: i
@@ -240,10 +256,14 @@ contains
                   particle = lcm_particle_t()
                   particle%id = lcm_next_particle_id()
                   call init_particle_properties(i, j, k, n, particle)
-                  call lcm_add_particle(i, j, k, particle)
+                  ! Aerosol initialization sets the multiplicity after insertion.
+                  call append_particle_to_cell(cell_particles(i,j,k), particle)
                enddo
 
                call lcm_init_particles(i, j, k)
+               do n = 1, cell_particles(i,j,k)%count
+                  call require_valid_particle_mass(cell_particles(i,j,k)%particles(n))
+               enddo
             enddo
          enddo
       enddo
@@ -866,13 +886,13 @@ contains
       particle%spray_marker = -999
       call set_particle_tracking_marker(i, j, k, cell_particle_index, particle)
 
-      particle%particle_type = liquid_particle_type
+      particle%particle_type = liquid_no_in
       seed_id = particle_random_seed_id()
       call set_particle_position(i, j, k, seed_id, particle)
       particle%w_sedi = 0.0_real64
       particle%temperature = cell_absolute_temperature(i, j, k, &
                                                        cell_tabs_lcm(i, j, k))
-      particle%qv = field_state%qv(i,j,k)
+      particle%qv = host_fields%qv%values(i,j,k)
    end subroutine init_particle_properties
 
    subroutine set_particle_position(i, j, k, seed_id, particle)
@@ -1091,7 +1111,7 @@ contains
                else if (trim(config_state%unit_aero) == "1/kg") then
                   cell_particles(i,j,k)%particles(n)%weight = &
                      int(n_dummy * r_aero * dlogr * real(grid_state%dV(k), real64) * &
-                         field_state%density(k), int64)
+                         host_fields%density%values(1,1,k), int64)
                else
                   error stop "LCM unknown aerosol initialization unit"
                endif
@@ -1324,7 +1344,7 @@ contains
                   (real(np_mode, real64) * &
                    (1.0_real64 - real(config_state%frac_ice, real64)))
       else if (trim(config_state%unit_aero) == "1/kg") then
-         weight = real(grid_state%dV(k), real64) * field_state%density(k) * &
+         weight = real(grid_state%dV(k), real64) * host_fields%density%values(1,1,k) * &
                   real(config_state%n_aero(i_mode), real64) / &
                   (real(np_mode, real64) * &
                    (1.0_real64 - real(config_state%frac_ice, real64)))
@@ -1356,7 +1376,8 @@ contains
          cell_particles(i,j,k)%particles(n)%aerosol_portions = 0.0_real64
          cell_particles(i,j,k)%particles(n)%aerosol_portions(i_mode) = 1.0_real64
       endif
-      cell_particles(i,j,k)%particles(n)%particle_type = liquid_particle_type
+      cell_particles(i,j,k)%particles(n)%particle_type = &
+         liquid_no_in
       cell_particles(i,j,k)%particles(n)%in_surface_area = 0.0_real64
       cell_particles(i,j,k)%particles(n)%freezing_temperature = 233.15_real64
    end subroutine set_particle_aerosol_state
@@ -1375,14 +1396,14 @@ contains
       real(real64) :: r_aero
       real(real64) :: ss_gb
 
-      cell_qv = field_state%qv(i,j,k)
+      cell_qv = host_fields%qv%values(i,j,k)
       cell_temperature = cell_tabs_lcm(i, j, k)
 
       ! Port of SAM-LCM micro_init_particles' five-iteration equilibrium
       ! initialization. The adjusted cell qv/T are local here because attached
       ! host fields are read-only in standalone LCM initialization.
       do nn = 1, 5
-         qsat = qsatw_liquid(cell_temperature, field_state%pressure(k))
+         qsat = qsatw_liquid(cell_temperature, host_fields%pressure%values(1,1,k))
          ss_gb = (cell_qv - qsat) / qsat
          ss_gb = min(ss_gb, -0.01_real64)
 
@@ -1398,7 +1419,7 @@ contains
             dql = dql + cell_particles(i,j,k)%particles(n)%mass_water
          enddo
 
-         dql = dql / (real(grid_state%dV(k), real64) * field_state%density(k))
+         dql = dql / (real(grid_state%dV(k), real64) * host_fields%density%values(1,1,k))
          cell_qv = cell_qv - dql
          cell_temperature = cell_temperature + fac_cond * dql
       enddo
@@ -1408,7 +1429,7 @@ contains
             cell_absolute_temperature(i, j, k, cell_temperature)
          cell_particles(i,j,k)%particles(n)%qv = cell_qv
          cell_particles(i,j,k)%particles(n)%eta = &
-            cell_qv - qsatw_liquid(cell_temperature, field_state%pressure(k))
+            cell_qv - qsatw_liquid(cell_temperature, host_fields%pressure%values(1,1,k))
          cell_particles(i,j,k)%particles(n)%n_monomer = 1_int64
       enddo
    end subroutine initialize_equilibrium_liquid_state
@@ -1419,7 +1440,7 @@ contains
       integer, intent(in) :: k
 
       ! SAM-LCM diagnoses tabs_LCM as liquid-water static energy minus gamaz.
-      tabs_lcm = field_state%static_energy(i,j,k) - cell_gamaz(i, j, k)
+      tabs_lcm = host_fields%static_energy%values(i,j,k) - cell_gamaz(k)
    end function cell_tabs_lcm
 
    real(real64) function cell_absolute_temperature(i, j, k, tabs_lcm) result(temperature)
@@ -1428,15 +1449,13 @@ contains
       integer, intent(in) :: k
       real(real64), intent(in) :: tabs_lcm
 
-      temperature = tabs_lcm + cell_gamaz(i, j, k)
+      temperature = tabs_lcm + cell_gamaz(k)
    end function cell_absolute_temperature
 
-   real(real64) function cell_gamaz(i, j, k) result(gamaz)
-      integer, intent(in) :: i
-      integer, intent(in) :: j
+   real(real64) function cell_gamaz(k) result(gamaz)
       integer, intent(in) :: k
 
-      gamaz = field_state%static_energy(i,j,k) - field_state%temperature(i,j,k)
+      gamaz = gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
    end function cell_gamaz
 
    real(real64) function particle_aerosol_radius(i, j, k, n) result(r_aero)
@@ -1549,11 +1568,17 @@ contains
 
       real(real64) :: e
 
-      e = 610.94_real64 * &
-          exp(17.625_real64 * (temperature - 273.15_real64) / &
-              max(temperature - 30.11_real64, 1.0_real64))
+      e = esatw_liquid(temperature)
       qsatw = epsv * e / max(pressure - e, 1.0_real64)
    end function qsatw_liquid
+
+   real(real64) function esatw_liquid(temperature) result(esatw)
+      real(real64), intent(in) :: temperature
+
+      esatw = 610.94_real64 * &
+         exp(17.625_real64 * (temperature - 273.15_real64) / &
+             max(temperature - 30.11_real64, 1.0_real64))
+   end function esatw_liquid
 
    subroutine ice_type_probabilities(in_typeprobs)
       real(real64), intent(out) :: in_typeprobs(4)
@@ -1585,9 +1610,12 @@ contains
 
       if (.not. config_state%switch_ice) return
 
+      cell_particles(i,j,k)%particles(n)%particle_type = &
+         liquid_no_in
+
       if (real(randomu(seed_id), real64) < real(config_state%frac_ice, real64)) then
          cell_particles(i,j,k)%particles(n)%particle_type = &
-            ice_nucleating_particle_type
+            liquid_with_in
 
          x_rand = real(randomu(seed_id), real64)
          intype = minloc(in_typeprobs - x_rand, &
@@ -1598,7 +1626,7 @@ contains
                    (real(config_state%np_xy, real64) * &
                     real(config_state%frac_ice, real64))
          if (trim(config_state%unit_aero) == "1/kg") then
-            n_dummy = n_dummy * field_state%density(k)
+            n_dummy = n_dummy * host_fields%density%values(1,1,k)
          endif
 
          cell_particles(i,j,k)%particles(n)%mass_aero = &
@@ -1624,7 +1652,8 @@ contains
          cell_particles(i,j,k)%particles(n)%freezing_temperature = &
             ice_freezing_temperature(intype, sfc_in, seed_id)
       else
-         cell_particles(i,j,k)%particles(n)%particle_type = liquid_particle_type
+         cell_particles(i,j,k)%particles(n)%particle_type = &
+            liquid_no_in
          cell_particles(i,j,k)%particles(n)%in_surface_area = 0.0_real64
          cell_particles(i,j,k)%particles(n)%freezing_temperature = 233.15_real64
       endif

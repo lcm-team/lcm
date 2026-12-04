@@ -6,7 +6,8 @@
 module lcm_initialization_state
    use iso_fortran_env, only: int64
    use lcm_config_state, only: config_is_set, config_state
-   use lcm_field_state, only: field_state
+   use lcm_host_fields, only: host_fields
+   use lcm_microphysics_state, only: lcm_initialize_microphysics_state
    use lcm_grid_state, only: grid_state
    use lcm_particle_state, only: lcm_allocate_particle_cells, &
                                  lcm_initialize_computational_particles
@@ -54,6 +55,7 @@ contains
          call lcm_configure_runtime()
       endif
       call validate_initialization_fields()
+      call lcm_initialize_microphysics_state()
 
       if (config_state%start_from_restart) then
          call initialize_lcm_from_restart()
@@ -96,27 +98,25 @@ contains
    end subroutine validate_runtime_configuration_inputs
 
    subroutine validate_initialization_fields()
-      call require_attached_field(field_state%u_is_attached, "u")
-      call require_attached_field(field_state%v_is_attached, "v")
-      call require_attached_field(field_state%w_is_attached, "w")
-      call require_attached_field(field_state%static_energy_is_attached, &
+      call require_supplied_field(allocated(host_fields%u%values), "u")
+      call require_supplied_field(allocated(host_fields%v%values), "v")
+      call require_supplied_field(allocated(host_fields%w%values), "w")
+      call require_supplied_field(allocated(host_fields%static_energy%values), &
                                   "static_energy")
-      call require_attached_field(field_state%temperature_is_attached, &
-                                  "temperature")
-      call require_attached_field(field_state%qv_is_attached, "qv")
-      call require_attached_field(field_state%pressure_is_attached, "pressure")
-      call require_attached_field(field_state%density_is_attached, "density")
+      call require_supplied_field(allocated(host_fields%qv%values), "qv")
+      call require_supplied_field(allocated(host_fields%pressure%values), "pressure")
+      call require_supplied_field(allocated(host_fields%density%values), "density")
    end subroutine validate_initialization_fields
 
-   subroutine require_attached_field(is_attached, field_name)
-      logical, intent(in) :: is_attached
+   subroutine require_supplied_field(is_supplied, field_name)
+      logical, intent(in) :: is_supplied
       character(len=*), intent(in) :: field_name
 
-      if (.not. is_attached) then
+      if (.not. is_supplied) then
          error stop "LCM required field " // field_name // &
-                    " must be attached before lcm_initialize"
+                    " must be supplied before lcm_initialize"
       endif
-   end subroutine require_attached_field
+   end subroutine require_supplied_field
 
    subroutine initialize_particle_count_state()
       integer :: initialization_levels

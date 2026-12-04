@@ -7,7 +7,7 @@
 module lcm_particle_source
    use iso_fortran_env, only: int64, real64
    use lcm_config_state, only: config_state
-   use lcm_field_state, only: field_state
+   use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
    use lcm_particle_state, only: cell_particles, cell_absolute_temperature, &
                                 cell_tabs_lcm, ice_freezing_temperature, &
@@ -16,7 +16,8 @@ module lcm_particle_source
                                 qsatw_liquid, set_particle_position
    use lcm_parameters, only: molecular_weight_water, pi, rho_liq, rv, &
                              surface_tension_water
-   use lcm_types, only: lcm_particle_t
+   use lcm_types, only: lcm_particle_t, liquid_no_in, &
+                        liquid_with_in
    use lcm_random, only: randomu
 
    implicit none
@@ -41,8 +42,6 @@ module lcm_particle_source
    real(real64), save :: z_b_source_in(4) = 0.0_real64
    real(real64), save :: z_t_source_in(4) = 0.0_real64
 
-   integer, parameter :: liquid_particle_type = 1
-   integer, parameter :: ice_nucleating_particle_type = 2
    integer, parameter :: source_kind_aerosol = 1
    integer, parameter :: source_kind_in = 2
 
@@ -512,7 +511,7 @@ contains
                        time_step / p_source, int64)
       else if (trim(config_state%unit_source) == "1/kg/s") then
          weight = nint(source_strength * real(grid_state%dV(k), real64) * &
-                       field_state%density(k) * time_step / p_source, int64)
+                       host_fields%density%values(1,1,k) * time_step / p_source, int64)
       else
          error stop "LCM unknown particle source unit"
       endif
@@ -574,8 +573,8 @@ contains
 
       real(real64) :: qsat
 
-      qsat = qsatw_liquid(cell_tabs_lcm(i, j, k), field_state%pressure(k))
-      ss_gb = (field_state%qv(i,j,k) - qsat) / qsat
+      qsat = qsatw_liquid(cell_tabs_lcm(i, j, k), host_fields%pressure%values(1,1,k))
+      ss_gb = (host_fields%qv%values(i,j,k) - qsat) / qsat
       ss_gb = min(ss_gb, -0.01_real64)
    end function source_cell_supersaturation
 
@@ -654,11 +653,11 @@ contains
       particle%aerosol_portions(1) = 1.0_real64
       particle%temperature = cell_absolute_temperature(i, j, k, &
                                                        cell_tabs_lcm(i, j, k))
-      particle%qv = field_state%qv(i,j,k)
-      particle%eta = field_state%qv(i,j,k) - &
+      particle%qv = host_fields%qv%values(i,j,k)
+      particle%eta = host_fields%qv%values(i,j,k) - &
                      qsatw_liquid(cell_tabs_lcm(i, j, k), &
-                                  field_state%pressure(k))
-      particle%particle_type = liquid_particle_type
+                                  host_fields%pressure%values(1,1,k))
+      particle%particle_type = liquid_no_in
       particle%in_surface_area = 0.0_real64
       particle%freezing_temperature = 233.15_real64
       particle%n_monomer = 1_int64
@@ -739,7 +738,7 @@ contains
       integer :: in_type
 
       in_type = config_state%type_source_in(i_mode)
-      particle%particle_type = ice_nucleating_particle_type
+      particle%particle_type = liquid_with_in
       particle%in_surface_area = 0.0_real64
       particle%in_surface_area(in_type) = real(weight, real64) * sfc_in
       particle%freezing_temperature = ice_freezing_temperature(in_type, sfc_in, seed_id)

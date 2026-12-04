@@ -4,6 +4,7 @@ module lcm_advance_mod
    use mpi_f08, only: MPI_Wtime, MPI_Barrier
 
    use lcm_config_state, only: config_is_set, config_state
+   use lcm_diffusional_growth, only: lcm_apply_diffusional_growth
    use lcm_grid_state, only: grid_state
    use lcm_exchange_directions, only: lcm_exchange_x_phase, &
                                       lcm_exchange_y_phase
@@ -19,6 +20,7 @@ module lcm_advance_mod
    use lcm_output, only: lcm_write_global_3d_fields
    use lcm_test_patterns, only: lcm_set_qv_test_pattern
 
+   use lcm_sgs_mixing, only: lcm_apply_sgs_mixing,lcm_validate_lem_environment
    implicit none
 
    private
@@ -34,6 +36,8 @@ contains
       real(real64), intent(in) :: time_step
 
       call validate_step_state(time_step)
+      if(config_state%switch_lem_micro.and.config_state%switch_ice)error stop 'LEM SGS supports warm liquid only'
+      if(config_state%switch_lem_micro)call lcm_validate_lem_environment()
       call initialize_lcm_step_counter()
       call run_lcm_advance_sequence(time_step)
       current_lcm_step = current_lcm_step + 1
@@ -42,12 +46,12 @@ contains
    subroutine run_lcm_advance_sequence(time_step)
       real(real64), intent(in) :: time_step
 
-      call prepare_lcm_atmosphere()
       call advance_lcm_particles(time_step)
       call apply_lcm_particle_boundaries()
       call prepare_lcm_particle_migration()
       call exchange_lcm_particles()
       call lcm_apply_particle_sources(time_step, current_lcm_step)
+      if(config_state%switch_lem_micro)call lcm_apply_sgs_mixing(time_step)
       call apply_lcm_microphysics(time_step)
       call output_lcm_fields(time_step)
       call prepare_lcm_feedback()
@@ -80,10 +84,6 @@ contains
       endif
    end subroutine validate_step_state
 
-   subroutine prepare_lcm_atmosphere()
-      ! Future preparation/validation step for attached host atmospheric fields.
-   end subroutine prepare_lcm_atmosphere
-
    subroutine advance_lcm_particles(time_step)
       real(real64), intent(in) :: time_step
 
@@ -103,7 +103,7 @@ contains
    subroutine apply_lcm_microphysics(time_step)
       real(real64), intent(in) :: time_step
 
-      ! Future particle microphysics step.
+      call lcm_apply_diffusional_growth(time_step, current_lcm_step)
    end subroutine apply_lcm_microphysics
 
    subroutine output_lcm_fields(time_step)
