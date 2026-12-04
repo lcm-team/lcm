@@ -1,4 +1,4 @@
-!> Port of SAM micro_coll.f90 lines 1-1740, retaining SAM names and layout.
+!> Port of SAM micro_coll.f90 lines 1-1863, retaining SAM names and layout.
 !! Reference commit: d19664a04378bd35552f529326369fc45b297495
 !! Helper bodies will follow micro_collision in the same order as SAM.
 !! Incomplete source port: not included in the build or called by lcm_advance.
@@ -1648,4 +1648,127 @@ CONTAINS
    ENDIF
 
  END SUBROUTINE update_icebreak_phillips
+
+ SUBROUTINE update_icebreak_sullivan(n,m,i,j,k)
+   USE iso_fortran_env, ONLY: real64
+   USE lcm_particle_state, ONLY: cell_particles, tabs_LCM => cell_tabs_lcm, &
+                                t_frz => ice_freezing_temperature
+   USE lcm_config_state, ONLY: config_state
+   USE lcm_parallel_state, ONLY: parallel_state
+   USE lcm_parameters, ONLY: pi, rho_ice
+   USE lcm_microphysics_state, ONLY: icebreak_number, icebrk_prof
+
+   IMPLICIT NONE
+
+   INTEGER, INTENT(IN) :: i,j,k,n,m
+   INTEGER(KIND=8)     :: j_int, k_int, MinN, p, frag_ind, collnum
+   INTEGER             :: intype
+   REAL(real64)                :: xn, xm, rimefrac_s, rimefrac_l
+   REAL(real64)                   mindiff, fragradius, phi,              &
+                          oldaaxis, oldcaxis, oldmass, oldvolume, &
+                          oldrho, newaaxis, newcaxis, newmass,    &
+                          newvolume, newrho, oldrime, newrime,    &
+                          oldaeromass, fragmass, fragrime, nfrag, &
+                          dfragile, sfc_in
+   REAL(real64), PARAMETER :: d0 = 0.02_real64, Tmin = 252 !D0 from eq. B14 in Sotiropoulou et al. (2021), Tmin from Table 1 in Sullivan et al. (2018)
+   REAL(real64), DIMENSION(4)  :: oldaeroports, oldins
+
+   collnum = MIN(cell_particles(i,j,k)%particles(n)%weight, cell_particles(i,j,k)%particles(m)%weight)
+
+   xn = cell_particles(i,j,k)%particles(n)%mass_water/cell_particles(i,j,k)%particles(n)%weight
+   xm = cell_particles(i,j,k)%particles(m)%mass_water/cell_particles(i,j,k)%particles(n)%weight
+
+   IF (cell_particles(i,j,k)%particles(n)%axis_a .gt. cell_particles(i,j,k)%particles(m)%axis_a) THEN
+      j_int = n !Larger particle
+      k_int = m !smaller
+   ELSE
+      j_int = m
+      k_int = n
+   ENDIF
+
+   rimefrac_s = cell_particles(i,j,k)%particles(k_int)%rimed_mass/cell_particles(i,j,k)%particles(k_int)%mass_water
+   rimefrac_l = cell_particles(i,j,k)%particles(j_int)%rimed_mass/cell_particles(i,j,k)%particles(j_int)%mass_water
+
+!-- Though not specified in Sullivan et al. (2018), we'll assign fragility the same way as in Phillips et al. (2018) - the 'unrimed' particle, or the smaller particle if both are heavily rimed
+!-- Calculate number of fragments produced by ice-ice collisions, following the parameterization of Sullivan et al. (2018) modified by Sotiropoulou et al. (2021)
+
+   IF ((rimefrac_s .ge. 0.5_real64) .and. (rimefrac_l .le. 0.5_real64)) THEN
+      frag_ind = j_int
+   ELSE
+      frag_ind = k_int
+   ENDIF
+   dfragile = MAX(cell_particles(i,j,k)%particles(frag_ind)%axis_a, cell_particles(i,j,k)%particles(frag_ind)%axis_c) * 2.0_real64
+   Nfrag = 280 * (MAX(tabs_LCM(i,j,k), Tmin) - Tmin)**(1.2_real64)*EXP((-1*(MAX(tabs_LCM(i,j,k), Tmin)-Tmin)/5._real64)) * dfragile / d0 !Temperature-dependent fragment number, with no fragmentation below 252 K.
+
+   !In Sullivan et al. (2018), there is no information about the size of fragments produced by the breakups. Therefore, assume here that the fragile ice crystal completely fragments
+!-- The coefficient in front would normally be 280, as in Sullivan et al. (2018), but Sotiropoulou et al. (2021) found that the parameterization is more accurate when scaled by particle size.
+
+   fragmass = 1._real64/Nfrag * cell_particles(i,j,k)%particles(frag_ind)%mass_water/cell_particles(i,j,k)%particles(frag_ind)%weight
+   fragradius = (3._real64 * fragmass / (4._real64 * pi * rho_ice))**(1._real64/3._real64)
+
+   oldaaxis = cell_particles(i,j,k)%particles(frag_ind)%axis_a !Old a-axis length of the fragile crystal
+   oldcaxis = cell_particles(i,j,k)%particles(frag_ind)%axis_c !Old c-axis length of the fragile crystal
+   oldvolume = 4._real64/3._real64 * pi * oldaaxis**2*oldcaxis !Old per-crystal volume of the fragile crystal
+   oldmass = cell_particles(i,j,k)%particles(frag_ind)%mass_water/cell_particles(i,j,k)%particles(frag_ind)%weight !Old per-crystal mass of the fragile crystal
+   oldrho = cell_particles(i,j,k)%particles(frag_ind)%density !Old effective density of the fragile crystal
+   oldrime = cell_particles(i,j,k)%particles(frag_ind)%rimed_mass/cell_particles(i,j,k)%particles(frag_ind)%weight !Old per-crystal rime mass of the fragile crystal
+   oldaeroports = cell_particles(i,j,k)%particles(frag_ind)%aerosol_portions
+   oldaeromass = cell_particles(i,j,k)%particles(frag_ind)%mass_aero / cell_particles(i,j,k)%particles(frag_ind)%weight
+   oldins = cell_particles(i,j,k)%particles(frag_ind)%in_surface_area / cell_particles(i,j,k)%particles(frag_ind)%weight
+
+   MinN = -1
+   Mindiff = ABS(fragmass - cell_particles(i,j,k)%particles(frag_ind)%mass_water/cell_particles(i,j,k)%particles(frag_ind)%weight)
+   DO p = 1, cell_particles(i,j,k)%count
+      IF ((ABS(cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight - fragmass) .lt. Mindiff) .and. ((cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight)/fragmass .le. 2.0_real64) .and. &
+      ((cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight)/fragmass .ge. 0.5_real64) .and. (cell_particles(i,j,k)%particles(p)%particle_type .lt. 0)) THEN
+         MinN = p
+         Mindiff = ABS(cell_particles(i,j,k)%particles(p)%mass_water/cell_particles(i,j,k)%particles(p)%weight - fragmass)
+      ENDIF
+   END DO
+
+   IF ((MinN .gt. 0) .and. (cell_particles(i,j,k)%particles(frag_ind)%weight .gt. collnum)) THEN !Successfully assigned fragments to another particle in the gridbox. Only do this if there are unfragmented superparticles left
+
+      !Adjust aspect ratio based on volume-weighted aspect ratios of pre-existing ice crystal and new fragments
+      !Note: Here, we can just use "oldmass", "oldrime", rather than "Nfrag*fragmass" like in the Phillips parameterization, because we assume the crystal completely fragments into equally-sized pieces
+      phi = cell_particles(i,j,k)%particles(MinN)%axis_c/cell_particles(i,j,k)%particles(MinN)%axis_a
+      phi = (phi*(cell_particles(i,j,k)%particles(MinN)%axis_c*cell_particles(i,j,k)%particles(MinN)%axis_a**2)*(cell_particles(i,j,k)%particles(MinN)%weight) + 1.0_real64*fragradius**3*Nfrag*collnum)/((cell_particles(i,j,k)%particles(MinN)%axis_c*cell_particles(i,j,k)%particles(MinN)%axis_a**2)*(cell_particles(i,j,k)%particles(MinN)%weight) + fragradius**3*Nfrag*collnum)
+      cell_particles(i,j,k)%particles(MinN)%density = (cell_particles(i,j,k)%particles(MinN)%density*cell_particles(i,j,k)%particles(MinN)%mass_water + rho_ice*oldmass*collnum)/(cell_particles(i,j,k)%particles(MinN)%mass_water+oldmass*collnum)
+      cell_particles(i,j,k)%particles(MinN)%aerosol_portions = (cell_particles(i,j,k)%particles(MinN)%aerosol_portions*cell_particles(i,j,k)%particles(MinN)%mass_aero + oldaeroports*oldaeromass*collnum)/(cell_particles(i,j,k)%particles(MinN)%mass_aero + oldaeromass*collnum)
+      cell_particles(i,j,k)%particles(MinN)%mass_aero = cell_particles(i,j,k)%particles(MinN)%mass_aero + oldaeromass*collnum
+      cell_particles(i,j,k)%particles(MinN)%in_surface_area = cell_particles(i,j,k)%particles(MinN)%in_surface_area + oldins * collnum
+      cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + oldmass*collnum
+      cell_particles(i,j,k)%particles(MinN)%weight = cell_particles(i,j,k)%particles(MinN)%weight + FLOOR(Nfrag*collnum, KIND=8)
+      cell_particles(i,j,k)%particles(MinN)%axis_c = (3._real64*cell_particles(i,j,k)%particles(MinN)%mass_water*phi**2/(4._real64*pi*cell_particles(i,j,k)%particles(MinN)%density*cell_particles(i,j,k)%particles(MinN)%weight))**(1._real64/3._real64)
+      cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c/phi
+      cell_particles(i,j,k)%particles(MinN)%rimed_mass = cell_particles(i,j,k)%particles(MinN)%rimed_mass + oldrime*collnum
+      IF (.not. config_state%flag_escapein .and. (SUM(cell_particles(i,j,k)%particles(MinN)%in_surface_area) .gt. 0.0_real64)) THEN
+         cell_particles(i,j,k)%particles(MinN)%particle_type = -2
+         DO intype = 1,4
+            sfc_in = cell_particles(i,j,k)%particles(MinN)%in_surface_area(intype) / REAL(cell_particles(i,j,k)%particles(MinN)%weight, KIND=real64)
+            cell_particles(i,j,k)%particles(MinN)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(MinN)%freezing_temperature, t_frz(intype, sfc_in, parallel_state%parallel%rank+1))
+         END DO
+      ELSEIF (config_state%flag_escapein .eqv. .TRUE. .and. (SUM(cell_particles(i,j,k)%particles(MinN)%in_surface_area) .gt. 0.0_real64)) THEN
+         cell_particles(i,j,k)%particles(MinN)%particle_type = -2
+         cell_particles(i,j,k)%particles(MinN)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(MinN)%freezing_temperature, cell_particles(i,j,k)%particles(frag_ind)%freezing_temperature)
+      ENDIF
+
+
+      !Now, update properties of unfragmented fragile crystals
+      cell_particles(i,j,k)%particles(frag_ind)%mass_aero = cell_particles(i,j,k)%particles(frag_ind)%mass_aero - oldaeromass*collnum
+      cell_particles(i,j,k)%particles(frag_ind)%in_surface_area = cell_particles(i,j,k)%particles(frag_ind)%in_surface_area - oldins*collnum
+      cell_particles(i,j,k)%particles(frag_ind)%rimed_mass = cell_particles(i,j,k)%particles(frag_ind)%rimed_mass - oldrime*collnum
+      cell_particles(i,j,k)%particles(frag_ind)%mass_water = cell_particles(i,j,k)%particles(frag_ind)%mass_water - oldmass*collnum
+      cell_particles(i,j,k)%particles(frag_ind)%weight = cell_particles(i,j,k)%particles(frag_ind)%weight - collnum
+   ELSE !Either no similar particle successfully found in gridbox, or the more fragile particle is also less numerous (all particles fragment)
+      phi = oldcaxis/oldaaxis
+      cell_particles(i,j,k)%particles(frag_ind)%weight = cell_particles(i,j,k)%particles(frag_ind)%weight + FLOOR(Nfrag*collnum, KIND=8)
+      newmass = cell_particles(i,j,k)%particles(frag_ind)%mass_water/cell_particles(i,j,k)%particles(frag_ind)%weight
+      cell_particles(i,j,k)%particles(frag_ind)%axis_c = (3._real64*newmass*phi**2/(4._real64*pi*cell_particles(i,j,k)%particles(n)%density))**(1._real64/3._real64)
+      cell_particles(i,j,k)%particles(frag_ind)%axis_a = cell_particles(i,j,k)%particles(frag_ind)%axis_c/phi
+   ENDIF
+
+   icebreak_number(i,j,k) = icebreak_number(i,j,k) + INT(collnum*Nfrag, KIND=8)
+   icebrk_prof(k) = icebrk_prof(k) + INT(collnum*Nfrag, KIND=8)
+
+END SUBROUTINE update_icebreak_sullivan
 END MODULE lcm_collision
