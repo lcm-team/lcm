@@ -1,4 +1,4 @@
-!> Port of SAM micro_coll.f90 lines 1-2687, retaining SAM names and layout.
+!> Port of SAM micro_coll.f90 lines 1-3331, retaining SAM names and layout.
 !! Reference commit: d19664a04378bd35552f529326369fc45b297495
 !! Helper bodies will follow micro_collision in the same order as SAM.
 !! Incomplete source port: not included in the build or called by lcm_advance.
@@ -2591,4 +2591,644 @@ END SUBROUTINE update_icebreak_sullivan
    relative_supersaturation(i,j,k)    = absolute_supersaturation(i,j,k) / qsatw( tabs_LCM(i,j,k), host_fields%pressure%values(1,1,k) ) !relative supersaturation
 
  END SUBROUTINE update_d2
+
+ SUBROUTINE update_riming(n,m,i,j,k,p_crit)
+
+    USE iso_fortran_env, ONLY: real64
+    USE lcm_particle_state, ONLY: cell_particles, t_frz => ice_freezing_temperature
+    USE lcm_config_state, ONLY: config_state
+    USE lcm_grid_state, ONLY: grid_state
+    USE lcm_host_fields, ONLY: host_fields
+    USE lcm_parallel_state, ONLY: parallel_state
+    USE lcm_diffusional_growth, ONLY: get_growth_coefficients
+    USE lcm_parameters, ONLY: pi, rho_liq, rho_ice, fac_fus, muelq => molecular_viscosity_air
+    USE lcm_microphysics_state, ONLY: riming_mass, rime_splinter_number, rim_prof, frz_prof, rs_prof, &
+                                     tabs_LCM, qv_LCM, absolute_supersaturation, last_temperature, &
+                                     relative_supersaturation, qsatw => qsatw_liquid
+
+    IMPLICIT NONE
+
+    INTEGER, INTENT(IN) :: n, m, i, j, k
+    INTEGER(KIND=8)     :: minn, nfrag
+    INTEGER             :: j_int, k_int, mm, intype
+    REAL(real64), INTENT(IN)    :: p_crit
+
+    REAL(real64), PARAMETER :: critmass = 4.0e-9_real64 !Minimum mass of rime collected per rime splinter emitted, according to averages of Hallett and Mossop (1974) and Heymsfeld and Mossop (1984).
+    REAL(real64), PARAMETER :: fragmass = 6.00e-15_real64 !Average mass of a rime splinter. Based on data from Choularton et al. (1980), which suggests that conical protuberances forming on freezing water droplets
+    !in the H-M temperature regime are approximately 10 um long and 5 um in base diameter, and break up into 10 fragments, each with an ice density of 917.6 kg/m^3
+    REAL(real64), PARAMETER :: fragradius = 1.16e-6_real64 !Average semi-axis length of a rime splinter, assuming 1/10 the volume of the conical protuberance mentioned above.
+    REAL(real64), PARAMETER :: rstmin = 265.15_real64 !Minimum temperature at which rime splintering occurs, based on Hallett and Mossop (1974)
+    REAL(real64), PARAMETER :: rstmax = 270.15_real64 !Maximum temperature at which rime splintering occurs, based on Hallett and Mossop (1974)
+    REAL(real64), PARAMETER :: rstmid = 268.15_real64 !Temperature at which maximum rime splintering occurs, based on Hallett and Mossop (1974)
+
+    REAL(real64) :: rho_apparent, rho_max, rho_min, rho_crit, V_j, V_k, V_max, x_j,    &
+            x_k, xrm, xrn, aaxis, caxis, xn, xm, xsn, xsm, dqf,                &
+            phi_j, r_k, rho_rime, N_Re, N_St, r_j, T_surface,           &
+            f_v_impact, T_surface_local, v_impact, rho_rime_HP85, sfc_in,      &
+            minmass, realnfrag, remphi
+    REAL(real64), DIMENSION(4) :: xim, xin
+    REAL(real64) :: therco_local, diffelq_local
+
+    realnfrag = 0.0_real64
+    nfrag = 0
+    MinN = -1
+!
+!-- Check which particles are ice and liquid
+    IF ( cell_particles(i,j,k)%particles(m)%particle_type .LT. 0 )  THEN  ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+       j_int = m !ice
+       k_int = n !liquid
+    ELSE
+       j_int = n
+       k_int = m
+    ENDIF
+!
+!-- Droplet and ice radius
+    r_k   = ( cell_particles(i,j,k)%particles(k_int)%mass_water / cell_particles(i,j,k)%particles(k_int)%weight / ( 4.0_real64 / 3.0_real64 * pi * rho_liq ) )**0.33333333333_real64
+    r_j   = ( cell_particles(i,j,k)%particles(j_int)%axis_a**2 * cell_particles(i,j,k)%particles(j_int)%axis_c)**0.33333333_real64
+!
+!-- Droplet and ice radius
+    x_k = cell_particles(i,j,k)%particles(k_int)%mass_water / cell_particles(i,j,k)%particles(k_int)%weight
+    x_j = cell_particles(i,j,k)%particles(j_int)%mass_water / cell_particles(i,j,k)%particles(j_int)%weight
+!
+!-- Aspect ratio of ice particle
+    phi_j = cell_particles(i,j,k)%particles(j_int)%axis_c / cell_particles(i,j,k)%particles(j_int)%axis_a
+!
+!-- Volumes of particles (before (26) in Shima et al. (2020))
+    V_j = 4.0_real64 / 3.0_real64 * pi * cell_particles(i,j,k)%particles(j_int)%axis_a**2 * cell_particles(i,j,k)%particles(j_int)%axis_c
+!
+!-- Update for ice smaller than liquid particle
+    IF ( MAX( cell_particles(i,j,k)%particles(j_int)%axis_c, cell_particles(i,j,k)%particles(j_int)%axis_a ) .LT. r_k )  THEN
+!
+!--    New apparent density of rimed particle, (42) in Shima et al. (2020)
+       rho_apparent = rho_ice
+!
+!--    Axes of rimed particle, (43) in Shima et al. (2020)
+       aaxis = ( ( x_k + x_j ) / ( 4.0_real64 * pi / 3.0_real64 * rho_ice ) )**0.33333333_real64
+       caxis = aaxis
+
+    ELSE
+
+       N_Re = cell_particles(i,j,k)%particles(j_int)%w_sedi * 2.0_real64 * r_j / ( muelq / host_fields%density%values(1,1,k) )
+       N_St = ( r_k / r_j )**2 * rho_liq * N_Re / ( 9.0_real64 * host_fields%density%values(1,1,k) )
+
+       v_impact        = ABS(cell_particles(i,j,k)%particles(j_int)%w_sedi-cell_particles(i,j,k)%particles(k_int)%w_sedi)*f_v_impact(N_Re,N_St)
+       CALL get_growth_coefficients(tabs_LCM(i,j,k),host_fields%pressure%values(1,1,k),therco_local,diffelq_local)
+       T_surface_local = T_surface(tabs_LCM(i,j,k),qv_LCM(i,j,k),host_fields%pressure%values(1,1,k),therco_local,diffelq_local)
+       rho_rime        = rho_rime_HP85(T_surface_local,v_impact,r_k)
+
+       IF ( phi_j .LE. 0.8_real64  .OR.  ( phi_j .GT. 1.0_real64  .AND.  phi_j .LE. 1.25_real64 ) )  THEN
+!
+!--       New apparent density of rimed particle, (49) in Shima et al. (2020)
+          rho_apparent = ( x_j + x_k ) / ( V_j + x_k / rho_rime )
+!
+!--       A axis of rimed particle, (108) in Shima et al. (2020)
+          aaxis = MAX( cell_particles(i,j,k)%particles(j_int)%axis_a, r_k * ( rho_liq / rho_rime )**0.33333333_real64 )
+!
+!--       C axis of rimed particle, (51) in Shima et al. (2020)
+          caxis = ( V_j + x_k / rho_rime ) / ( 4.0_real64 * pi / 3.0_real64 * cell_particles(i,j,k)%particles(j_int)%axis_a**2 )
+
+       ELSE
+!
+!--       New apparent density of rimed particle, (52) in Shima et al. (2020)
+          rho_apparent = ( x_j + x_k ) / ( V_j + x_k / rho_rime )
+!
+!--       C axis of rimed particle, (109) in Shima et al. (2020)
+          caxis = MAX( cell_particles(i,j,k)%particles(j_int)%axis_c, r_k * ( rho_liq / rho_rime )**0.33333333_real64 )
+!
+!--       A axis of rimed particle, (53) in Shima et al. (2020)
+          aaxis = SQRT( ( V_j + x_k / rho_rime ) / ( 4.0_real64 * pi / 3.0_real64 * cell_particles(i,j,k)%particles(j_int)%axis_c ) )
+
+       ENDIF
+
+    ENDIF
+!
+!-- Compute mass of superdroplets n and m
+    xn = cell_particles(i,j,k)%particles(n)%mass_water / cell_particles(i,j,k)%particles(n)%weight
+    xm = cell_particles(i,j,k)%particles(m)%mass_water / cell_particles(i,j,k)%particles(m)%weight
+!
+!-- Compute aerosol mass of superdroplet n and m
+    xsn = cell_particles(i,j,k)%particles(n)%mass_aero / cell_particles(i,j,k)%particles(n)%weight
+    xsm = cell_particles(i,j,k)%particles(m)%mass_aero / cell_particles(i,j,k)%particles(m)%weight
+!
+!-- Compute IN surface area of superdroplets n and m
+    xin = cell_particles(i,j,k)%particles(n)%in_surface_area / cell_particles(i,j,k)%particles(n)%weight
+    xim = cell_particles(i,j,k)%particles(m)%in_surface_area / cell_particles(i,j,k)%particles(m)%weight
+!
+!-- Compute rimed water mass of superdroplet n and m
+    xrn = cell_particles(i,j,k)%particles(n)%rimed_mass / cell_particles(i,j,k)%particles(n)%weight
+    xrm = cell_particles(i,j,k)%particles(m)%rimed_mass / cell_particles(i,j,k)%particles(m)%weight
+!
+!-- If n = j, ice particle (n) collects liquid droplet (m): number monomers equals number monomers of n; rime mass is sum of rime mass of n plus water mass of m
+!-- If m = j, liquid droplet (n) collects ice particle (m): number monomers equals number monomers of m; rime mass is sum of water mass of n plus rime mass of m
+    IF ( cell_particles(i,j,k)%particles(n)%weight .LT. cell_particles(i,j,k)%particles(m)%weight )  THEN
+
+       cell_particles(i,j,k)%particles(n)%mass_water  = REAL( cell_particles(i,j,k)%particles(n)%mass_water + cell_particles(i,j,k)%particles(n)%weight * xm, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%mass_water  = REAL( cell_particles(i,j,k)%particles(m)%mass_water - cell_particles(i,j,k)%particles(n)%weight * xm, KIND=real64 )
+
+       cell_particles(i,j,k)%particles(n)%mass_aero  = REAL( cell_particles(i,j,k)%particles(n)%mass_aero + cell_particles(i,j,k)%particles(n)%weight * xsm, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%mass_aero  = REAL( cell_particles(i,j,k)%particles(m)%mass_aero - cell_particles(i,j,k)%particles(n)%weight * xsm, KIND=real64 )
+
+       cell_particles(i,j,k)%particles(n)%in_surface_area = &
+       REAL( cell_particles(i,j,k)%particles(n)%in_surface_area + cell_particles(i,j,k)%particles(n)%weight * xim * p_crit, KIND=real64)
+       cell_particles(i,j,k)%particles(m)%in_surface_area  = &
+       REAL( cell_particles(i,j,k)%particles(m)%in_surface_area - cell_particles(i,j,k)%particles(n)%weight * xim * p_crit, KIND=real64)
+
+       cell_particles(i,j,k)%particles(m)%weight = cell_particles(i,j,k)%particles(m)%weight - cell_particles(i,j,k)%particles(n)%weight * p_crit
+
+       cell_particles(i,j,k)%particles(n)%cold_fraction = 1.0_real64 !Update cold fraction. Does nothing if n = j
+      !
+      !--    If true, particle n has or will get IN due to this interaction
+      IF (ABS(cell_particles(i,j,k)%particles(m)%particle_type) .EQ. 2 )  THEN ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         cell_particles(i,j,k)%particles(n)%particle_type = -2 ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         IF (.not. config_state%flag_escapein) THEN
+            DO intype = 1,4
+               sfc_in = cell_particles(i,j,k)%particles(n)%in_surface_area(intype) / REAL(cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+               cell_particles(i,j,k)%particles(n)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(n)%freezing_temperature, t_frz(intype, sfc_in, parallel_state%parallel%rank+1))
+            END DO
+         ELSE
+            cell_particles(i,j,k)%particles(n)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(n)%freezing_temperature, cell_particles(i,j,k)%particles(m)%freezing_temperature)
+         ENDIF
+      ELSE
+         cell_particles(i,j,k)%particles(n)%particle_type = -1*ABS(cell_particles(i,j,k)%particles(n)%particle_type)
+      ENDIF
+!--    Update of monomer number
+       IF ( n .EQ. j_int )  THEN
+          cell_particles(i,j,k)%particles(n)%n_monomer = cell_particles(i,j,k)%particles(n)%n_monomer
+       ELSE
+          cell_particles(i,j,k)%particles(n)%n_monomer = cell_particles(i,j,k)%particles(m)%n_monomer
+       ENDIF
+
+!
+!--    Update of axes and densities
+       cell_particles(i,j,k)%particles(n)%density  = REAL( rho_apparent, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%axis_a  = REAL( aaxis, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%axis_c  = REAL( caxis, KIND=real64 )
+!
+!--    Update of rimed water mass
+       IF ( n .EQ. j_int )  THEN
+          cell_particles(i,j,k)%particles(n)%rimed_mass  = REAL( cell_particles(i,j,k)%particles(n)%rimed_mass + cell_particles(i,j,k)%particles(n)%weight * xm, KIND=real64 ) != cell_particles(i,j,k)%particles(n)%weight * ( xrn + xm )
+          dqf = cell_particles(i,j,k)%particles(n)%weight * xm
+         !Check rime splintering
+         IF (config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmax) .and. (tabs_LCM(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
+            realnfrag = MAX((tabs_LCM(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xm / critmass
+            Nfrag = INT(realnfrag, KIND=8)
+            ! Preserve SAM's +n_start offset (+1 here); receiver index is pending review.
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            IF (MinN .gt. 0) THEN !Matching particle found in gridbox
+               !IF (cell_particles(i,j,k)%particles(MinN)%mass_water / cell_particles(i,j,k)%particles(MinN)%weight .gt. 10.0*fragmass) THEN
+                  !print*, "LCM WARNING! Matching particle mass is much larger than rime splinter mass! Relative mismatch is ", cell_particles(i,j,k)%particles(MinN)%mass_water / cell_particles(i,j,k)%particles(MinN)%weight / fragmass
+               !ENDIF
+               cell_particles(i,j,k)%particles(n)%mass_water = cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(n)%rimed_mass = cell_particles(i,j,k)%particles(n)%rimed_mass - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%rimed_mass = cell_particles(i,j,k)%particles(MinN)%rimed_mass + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%weight = INT(cell_particles(i,j,k)%particles(MinN)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(MinN)%axis_c = (3.0_real64 * cell_particles(i,j,k)%particles(MinN)%mass_water  / (4.0_real64 * cell_particles(i,j,k)%particles(MinN)%weight * rho_ice * pi))**(1._real64/3._real64) !Set all particles to be isomorphic; should be okay if small
+               cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c
+               cell_particles(i,j,k)%particles(MinN)%density = rho_ice
+            ELSE !No matching particle found - assign to particle n
+               cell_particles(i,j,k)%particles(n)%density = ((cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64))*cell_particles(i,j,k)%particles(n)%density + REAL(Nfrag * fragmass, KIND=real64)*rho_ice) / cell_particles(i,j,k)%particles(n)%mass_water
+               remphi = cell_particles(i,j,k)%particles(n)%axis_c / cell_particles(i,j,k)%particles(n)%axis_a
+               remphi = (cell_particles(i,j,k)%particles(n)%weight * (cell_particles(i,j,k)%particles(n)%axis_c * cell_particles(i,j,k)%particles(n)%axis_a**2)*remphi + Nfrag * fragradius**3 * 1.0_real64) / (cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%axis_c * cell_particles(i,j,k)%particles(n)%axis_a**2 + Nfrag * fragradius**3)
+               cell_particles(i,j,k)%particles(n)%weight = INT(cell_particles(i,j,k)%particles(n)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(n)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(n)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%density))**(1._real64/3._real64)
+               cell_particles(i,j,k)%particles(n)%axis_c = cell_particles(i,j,k)%particles(n)%axis_a*remphi
+            ENDIF
+            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
+            rs_prof(k) = rs_prof(k) + Nfrag
+
+         ELSEIF(config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmid) .and. (tabs_LCM(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
+            realnfrag = MAX((tabs_LCM(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xm / critmass
+            Nfrag = INT(realnfrag, KIND=8)
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            IF (MinN .gt. 0) THEN !Matching particle found in gridbox
+               !IF (cell_particles(i,j,k)%particles(MinN)%mass_water / cell_particles(i,j,k)%particles(MinN)%weight .gt. 10.0*fragmass) THEN
+                  !print*, "LCM WARNING! Matching particle mass is much larger than rime splinter mass! Relative mismatch is ", cell_particles(i,j,k)%particles(MinN)%mass_water / cell_particles(i,j,k)%particles(MinN)%weight / fragmass
+               !ENDIF
+               cell_particles(i,j,k)%particles(n)%mass_water = cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(n)%rimed_mass = cell_particles(i,j,k)%particles(n)%rimed_mass - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%rimed_mass = cell_particles(i,j,k)%particles(MinN)%rimed_mass + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%weight = INT(cell_particles(i,j,k)%particles(MinN)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(MinN)%axis_c = (3.0_real64 * cell_particles(i,j,k)%particles(MinN)%mass_water  / (4.0_real64 * cell_particles(i,j,k)%particles(MinN)%weight * rho_ice * pi))**(1._real64/3._real64) !Set all particles to be isomorphic; should be okay if small
+               cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c
+               cell_particles(i,j,k)%particles(MinN)%density = rho_ice
+               !No update of freezing temperature or IN/CCN mass; assume pure water in fragments
+            ELSE !No matching particle found - assign to particle n
+               cell_particles(i,j,k)%particles(n)%density = ((cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64))*cell_particles(i,j,k)%particles(n)%density + REAL(Nfrag * fragmass, KIND=real64)*rho_ice) / cell_particles(i,j,k)%particles(n)%mass_water
+               remphi = cell_particles(i,j,k)%particles(n)%axis_c / cell_particles(i,j,k)%particles(n)%axis_a
+               remphi = (cell_particles(i,j,k)%particles(n)%weight * (cell_particles(i,j,k)%particles(n)%axis_c * cell_particles(i,j,k)%particles(n)%axis_a**2)*remphi + Nfrag * fragradius**3 * 1.0_real64) / (cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%axis_c * cell_particles(i,j,k)%particles(n)%axis_a**2 + Nfrag * fragradius**3)
+               cell_particles(i,j,k)%particles(n)%weight = INT(cell_particles(i,j,k)%particles(n)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(n)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(n)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%density))**(1._real64/3._real64)
+               cell_particles(i,j,k)%particles(n)%axis_c = cell_particles(i,j,k)%particles(n)%axis_a*remphi
+            ENDIF
+            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
+            rs_prof(k) = rs_prof(k) + Nfrag
+         ENDIF
+
+       ELSE
+          cell_particles(i,j,k)%particles(n)%rimed_mass  = REAL( cell_particles(i,j,k)%particles(n)%weight * xn + cell_particles(i,j,k)%particles(n)%weight * xrm, KIND=real64 ) != cell_particles(i,j,k)%particles(n)%weight * ( xn + xrm )
+          cell_particles(i,j,k)%particles(m)%rimed_mass  = REAL( cell_particles(i,j,k)%particles(m)%rimed_mass - cell_particles(i,j,k)%particles(n)%weight * xrm, KIND=real64 )
+          cell_particles(i,j,k)%particles(n)%cold_fraction = 1.0_real64
+          dqf = cell_particles(i,j,k)%particles(n)%weight * xn
+
+      !Check rime splintering
+         IF (config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmax) .and. (tabs_LCM(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
+            realnfrag = MAX((tabs_LCM(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xn / critmass
+            Nfrag = INT(realnfrag, KIND=8)
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            IF (MinN .gt. 0) THEN !Matching particle found in gridbox
+               !IF (cell_particles(i,j,k)%particles(MinN)%mass_water / cell_particles(i,j,k)%particles(MinN)%weight .gt. 10.0*fragmass) THEN
+                  !print*, "LCM WARNING! Matching particle mass is much larger than rime splinter mass! Relative mismatch is ", cell_particles(i,j,k)%particles(MinN)%mass_water / cell_particles(i,j,k)%particles(MinN)%weight / fragmass
+               !ENDIF
+               cell_particles(i,j,k)%particles(n)%mass_water = cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(n)%rimed_mass = cell_particles(i,j,k)%particles(n)%rimed_mass - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%rimed_mass = cell_particles(i,j,k)%particles(MinN)%rimed_mass + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%weight = INT(cell_particles(i,j,k)%particles(MinN)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(MinN)%axis_c = (3.0_real64 * cell_particles(i,j,k)%particles(MinN)%mass_water  / (4.0_real64 * cell_particles(i,j,k)%particles(MinN)%weight * rho_ice * pi))**(1._real64/3._real64) !Set all particles to be isomorphic; should be okay if small
+               cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c
+               cell_particles(i,j,k)%particles(MinN)%density = rho_ice
+            ELSE !No matching particle found - assign to particle n
+               cell_particles(i,j,k)%particles(n)%density = ((cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64))*cell_particles(i,j,k)%particles(n)%density + REAL(Nfrag * fragmass, KIND=real64)*rho_ice) / cell_particles(i,j,k)%particles(n)%mass_water
+               remphi = cell_particles(i,j,k)%particles(n)%axis_c / cell_particles(i,j,k)%particles(n)%axis_a
+               remphi = (cell_particles(i,j,k)%particles(n)%weight * (cell_particles(i,j,k)%particles(n)%axis_c * cell_particles(i,j,k)%particles(n)%axis_a**2)*remphi + Nfrag * fragradius**3 * 1.0_real64) / (cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%axis_c * cell_particles(i,j,k)%particles(n)%axis_a**2 + Nfrag * fragradius**3)
+               cell_particles(i,j,k)%particles(n)%weight = INT(cell_particles(i,j,k)%particles(n)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(n)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(n)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%density))**(1._real64/3._real64)
+               cell_particles(i,j,k)%particles(n)%axis_c = cell_particles(i,j,k)%particles(n)%axis_a*remphi
+            ENDIF
+            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
+            rs_prof(k) = rs_prof(k) + Nfrag
+
+         ELSEIF(config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmid) .and. (tabs_LCM(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
+            realnfrag = MAX((tabs_LCM(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xm / critmass
+            Nfrag = INT(realnfrag, KIND=8)
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            IF (MinN .gt. 0) THEN !Matching particle found in gridbox
+               cell_particles(i,j,k)%particles(n)%mass_water = cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(n)%rimed_mass = cell_particles(i,j,k)%particles(n)%rimed_mass - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%rimed_mass = cell_particles(i,j,k)%particles(MinN)%rimed_mass + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%weight = INT(cell_particles(i,j,k)%particles(MinN)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(MinN)%axis_c = (3.0_real64 * cell_particles(i,j,k)%particles(MinN)%mass_water  / (4.0_real64 * cell_particles(i,j,k)%particles(MinN)%weight * rho_ice * pi))**(1._real64/3._real64) !Set all particles to be isomorphic; should be okay if small
+               cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c
+               cell_particles(i,j,k)%particles(MinN)%density = rho_ice
+               !No update of freezing temperature or IN/CCN mass; assume pure water in fragments
+            ELSE !No matching particle found - assign to particle n
+               cell_particles(i,j,k)%particles(n)%density = ((cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64))*cell_particles(i,j,k)%particles(n)%density + REAL(Nfrag * fragmass, KIND=real64)*rho_ice) / cell_particles(i,j,k)%particles(n)%mass_water
+               remphi = cell_particles(i,j,k)%particles(n)%axis_c / cell_particles(i,j,k)%particles(n)%axis_a
+               remphi = (cell_particles(i,j,k)%particles(n)%weight * (cell_particles(i,j,k)%particles(n)%axis_c * cell_particles(i,j,k)%particles(n)%axis_a**2)*remphi + Nfrag * fragradius**3 * 1.0_real64) / (cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%axis_c * cell_particles(i,j,k)%particles(n)%axis_a**2 + Nfrag * fragradius**3)
+               cell_particles(i,j,k)%particles(n)%weight = INT(cell_particles(i,j,k)%particles(n)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(n)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(n)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%density))**(1._real64/3._real64)
+               cell_particles(i,j,k)%particles(n)%axis_c = cell_particles(i,j,k)%particles(n)%axis_a*remphi
+            ENDIF
+            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
+            rs_prof(k) = rs_prof(k) + Nfrag
+         ENDIF
+
+       ENDIF
+
+    ELSEIF ( cell_particles(i,j,k)%particles(m)%weight .LT. cell_particles(i,j,k)%particles(n)%weight )  THEN
+
+       cell_particles(i,j,k)%particles(m)%mass_water = REAL( cell_particles(i,j,k)%particles(m)%mass_water + cell_particles(i,j,k)%particles(m)%weight * xn, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%mass_water = REAL( cell_particles(i,j,k)%particles(n)%mass_water - cell_particles(i,j,k)%particles(m)%weight * xn, KIND=real64 )
+
+       cell_particles(i,j,k)%particles(m)%mass_aero = REAL( cell_particles(i,j,k)%particles(m)%mass_aero + cell_particles(i,j,k)%particles(m)%weight * xsn, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%mass_aero = REAL( cell_particles(i,j,k)%particles(n)%mass_aero - cell_particles(i,j,k)%particles(m)%weight * xsn, KIND=real64 )
+
+       cell_particles(i,j,k)%particles(m)%in_surface_area = &
+       REAL (cell_particles(i,j,k)%particles(m)%in_surface_area + cell_particles(i,j,k)%particles(m)%weight * xin * p_crit, KIND=real64)
+       cell_particles(i,j,k)%particles(n)%in_surface_area = &
+       REAL (cell_particles(i,j,k)%particles(n)%in_surface_area - cell_particles(i,j,k)%particles(m)%weight * xin * p_crit, KIND=real64)
+
+       cell_particles(i,j,k)%particles(n)%weight = cell_particles(i,j,k)%particles(n)%weight - cell_particles(i,j,k)%particles(m)%weight * p_crit
+       cell_particles(i,j,k)%particles(m)%cold_fraction = 1.0_real64 !Update cold fraction - does nothing if m = j
+      !
+      !--    If true, particle m has or will get IN due to this interaction
+      IF (ABS(cell_particles(i,j,k)%particles(n)%particle_type) .EQ. 2 )  THEN ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         cell_particles(i,j,k)%particles(m)%particle_type = -2 ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+         IF (.not. config_state%flag_escapein) THEN
+            DO intype = 1,4
+               sfc_in = cell_particles(i,j,k)%particles(m)%in_surface_area(intype) / REAL(cell_particles(i,j,k)%particles(m)%weight, KIND=real64)
+               cell_particles(i,j,k)%particles(m)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(m)%freezing_temperature, t_frz(intype, sfc_in, parallel_state%parallel%rank+1))
+            END DO
+         ELSE
+            cell_particles(i,j,k)%particles(m)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(n)%freezing_temperature, cell_particles(i,j,k)%particles(m)%freezing_temperature)
+         ENDIF
+      ELSE
+         cell_particles(i,j,k)%particles(m)%particle_type = -1*ABS(cell_particles(i,j,k)%particles(m)%particle_type)
+      ENDIF
+!
+!--    Update of monomer number
+       IF ( m .EQ. j_int )  THEN
+          cell_particles(i,j,k)%particles(m)%n_monomer = cell_particles(i,j,k)%particles(m)%n_monomer
+       ELSE
+          cell_particles(i,j,k)%particles(m)%n_monomer = cell_particles(i,j,k)%particles(n)%n_monomer
+       ENDIF
+!
+!--    Update of axes and densities
+       cell_particles(i,j,k)%particles(m)%density  = REAL( rho_apparent, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%axis_a  = REAL( aaxis, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%axis_c  = REAL( caxis, KIND=real64 )
+!
+!--    Update of rimed water mass
+       IF ( m .EQ. j_int )  THEN
+          cell_particles(i,j,k)%particles(m)%rimed_mass  = REAL( cell_particles(i,j,k)%particles(m)%rimed_mass + cell_particles(i,j,k)%particles(m)%weight * xn, KIND=real64 ) != cell_particles(i,j,k)%particles(m)%weight * ( xrm + xn )
+          dqf = cell_particles(i,j,k)%particles(m)%weight * xn
+
+         !Check rime splintering
+         IF (config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmax) .and. (tabs_LCM(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
+            realnfrag = MAX((tabs_LCM(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
+            Nfrag = INT(realnfrag, KIND=8)
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            IF (MinN .gt. 0) THEN !Matching particle found in gridbox
+               cell_particles(i,j,k)%particles(m)%mass_water = cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(m)%rimed_mass = cell_particles(i,j,k)%particles(m)%rimed_mass - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%rimed_mass = cell_particles(i,j,k)%particles(MinN)%rimed_mass + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%weight = INT(cell_particles(i,j,k)%particles(MinN)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(MinN)%axis_c = (3.0_real64 * cell_particles(i,j,k)%particles(MinN)%mass_water  / (4.0_real64 * cell_particles(i,j,k)%particles(MinN)%weight * rho_ice * pi))**(1._real64/3._real64) !Set all particles to be isomorphic; should be okay if small
+               cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c
+               cell_particles(i,j,k)%particles(MinN)%density = rho_ice
+            ELSE !No matching particle found - assign to particle n
+               cell_particles(i,j,k)%particles(m)%density = ((cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64))*cell_particles(i,j,k)%particles(m)%density + REAL(Nfrag * fragmass, KIND=real64)*rho_ice) / cell_particles(i,j,k)%particles(m)%mass_water
+               remphi = cell_particles(i,j,k)%particles(m)%axis_c / cell_particles(i,j,k)%particles(m)%axis_a
+               remphi = (cell_particles(i,j,k)%particles(m)%weight * (cell_particles(i,j,k)%particles(m)%axis_c * cell_particles(i,j,k)%particles(m)%axis_a**2)*remphi + Nfrag * fragradius**3 * 1.0_real64) / (cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%axis_c * cell_particles(i,j,k)%particles(m)%axis_a**2 + Nfrag * fragradius**3)
+               cell_particles(i,j,k)%particles(m)%weight = INT(cell_particles(i,j,k)%particles(m)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(m)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(m)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%density))**(1._real64/3._real64)
+               cell_particles(i,j,k)%particles(m)%axis_c = cell_particles(i,j,k)%particles(m)%axis_a*remphi
+            ENDIF
+            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
+            rs_prof(k) = rs_prof(k) + Nfrag
+
+         ELSEIF(config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmid) .and. (tabs_LCM(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
+            realnfrag = MAX((tabs_LCM(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
+            Nfrag = INT(realnfrag, KIND=8)
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            IF (MinN .gt. 0) THEN !Matching particle found in gridbox
+               cell_particles(i,j,k)%particles(m)%mass_water = cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(m)%rimed_mass = cell_particles(i,j,k)%particles(m)%rimed_mass - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%rimed_mass = cell_particles(i,j,k)%particles(MinN)%rimed_mass + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%weight = INT(cell_particles(i,j,k)%particles(MinN)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(MinN)%axis_c = (3.0_real64 * cell_particles(i,j,k)%particles(MinN)%mass_water  / (4.0_real64 * cell_particles(i,j,k)%particles(MinN)%weight * rho_ice * pi))**(1._real64/3._real64) !Set all particles to be isomorphic; should be okay if small
+               cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c
+               cell_particles(i,j,k)%particles(MinN)%density = rho_ice
+               !No update of freezing temperature or IN/CCN mass; assume pure water in fragments
+            ELSE !No matching particle found - assign to particle n
+               cell_particles(i,j,k)%particles(m)%density = ((cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64))*cell_particles(i,j,k)%particles(m)%density + REAL(Nfrag * fragmass, KIND=real64)*rho_ice) / cell_particles(i,j,k)%particles(m)%mass_water
+               remphi = cell_particles(i,j,k)%particles(m)%axis_c / cell_particles(i,j,k)%particles(m)%axis_a
+               remphi = (cell_particles(i,j,k)%particles(m)%weight * (cell_particles(i,j,k)%particles(m)%axis_c * cell_particles(i,j,k)%particles(m)%axis_a**2)*remphi + Nfrag * fragradius**3 * 1.0_real64) / (cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%axis_c * cell_particles(i,j,k)%particles(m)%axis_a**2 + Nfrag * fragradius**3)
+               cell_particles(i,j,k)%particles(m)%weight = INT(cell_particles(i,j,k)%particles(m)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(m)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(m)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%density))**(1._real64/3._real64)
+               cell_particles(i,j,k)%particles(m)%axis_c = cell_particles(i,j,k)%particles(m)%axis_a*remphi
+            ENDIF
+            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
+            rs_prof(k) = rs_prof(k) + Nfrag
+         ENDIF
+       ELSE
+          cell_particles(i,j,k)%particles(m)%rimed_mass  = REAL( cell_particles(i,j,k)%particles(m)%weight * xm + cell_particles(i,j,k)%particles(m)%weight * xrn, KIND=real64 ) != cell_particles(i,j,k)%particles(m)%weight * ( xm + xrn )
+          cell_particles(i,j,k)%particles(n)%rimed_mass  = REAL( cell_particles(i,j,k)%particles(n)%rimed_mass - cell_particles(i,j,k)%particles(m)%weight * xrn, KIND=real64 )
+          cell_particles(i,j,k)%particles(m)%cold_fraction = 1.0_real64
+          dqf = cell_particles(i,j,k)%particles(m)%weight * xm
+
+         !Check rime splintering
+         IF (config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmax) .and. (tabs_LCM(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
+            realnfrag = MAX((tabs_LCM(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xm / critmass
+            Nfrag = INT(realnfrag, KIND=8)
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            IF (MinN .gt. 0) THEN !Matching particle found in gridbox
+               cell_particles(i,j,k)%particles(m)%mass_water = cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(m)%rimed_mass = cell_particles(i,j,k)%particles(m)%rimed_mass - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%rimed_mass = cell_particles(i,j,k)%particles(MinN)%rimed_mass + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%weight = INT(cell_particles(i,j,k)%particles(MinN)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(MinN)%axis_c = (3.0_real64 * cell_particles(i,j,k)%particles(MinN)%mass_water  / (4.0_real64 * cell_particles(i,j,k)%particles(MinN)%weight * rho_ice * pi))**(1._real64/3._real64) !Set all particles to be isomorphic; should be okay if small
+               cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c
+               cell_particles(i,j,k)%particles(MinN)%density = rho_ice
+            ELSE !No matching particle found - assign to particle n
+               cell_particles(i,j,k)%particles(m)%density = ((cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64))*cell_particles(i,j,k)%particles(m)%density + REAL(Nfrag * fragmass, KIND=real64)*rho_ice) / cell_particles(i,j,k)%particles(m)%mass_water
+               remphi = cell_particles(i,j,k)%particles(m)%axis_c / cell_particles(i,j,k)%particles(m)%axis_a
+               remphi = (cell_particles(i,j,k)%particles(m)%weight * (cell_particles(i,j,k)%particles(m)%axis_c * cell_particles(i,j,k)%particles(m)%axis_a**2)*remphi + Nfrag * fragradius**3 * 1.0_real64) / (cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%axis_c * cell_particles(i,j,k)%particles(m)%axis_a**2 + Nfrag * fragradius**3)
+               cell_particles(i,j,k)%particles(m)%weight = INT(cell_particles(i,j,k)%particles(m)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(m)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(m)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%density))**(1._real64/3._real64)
+               cell_particles(i,j,k)%particles(m)%axis_c = cell_particles(i,j,k)%particles(m)%axis_a*remphi
+            ENDIF
+            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
+            rs_prof(k) = rs_prof(k) + Nfrag
+
+         ELSEIF(config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmid) .and. (tabs_LCM(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
+            realnfrag = MAX((tabs_LCM(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
+            Nfrag = INT(realnfrag, KIND=8)
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            IF (MinN .gt. 0) THEN !Matching particle found in gridbox
+               cell_particles(i,j,k)%particles(m)%mass_water = cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(m)%rimed_mass = cell_particles(i,j,k)%particles(m)%rimed_mass - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%rimed_mass = cell_particles(i,j,k)%particles(MinN)%rimed_mass + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%weight = INT(cell_particles(i,j,k)%particles(MinN)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(MinN)%axis_c = (3.0_real64 * cell_particles(i,j,k)%particles(MinN)%mass_water  / (4.0_real64 * cell_particles(i,j,k)%particles(MinN)%weight * rho_ice * pi))**(1._real64/3._real64) !Set all particles to be isomorphic; should be okay if small
+               cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c
+               cell_particles(i,j,k)%particles(MinN)%density = rho_ice
+               !No update of freezing temperature or IN/CCN mass; assume pure water in fragments
+            ELSE !No matching particle found - assign to particle n
+               cell_particles(i,j,k)%particles(m)%density = ((cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64))*cell_particles(i,j,k)%particles(m)%density + REAL(Nfrag * fragmass, KIND=real64)*rho_ice) / cell_particles(i,j,k)%particles(m)%mass_water
+               remphi = cell_particles(i,j,k)%particles(m)%axis_c / cell_particles(i,j,k)%particles(m)%axis_a
+               remphi = (cell_particles(i,j,k)%particles(m)%weight * (cell_particles(i,j,k)%particles(m)%axis_c * cell_particles(i,j,k)%particles(m)%axis_a**2)*remphi + Nfrag * fragradius**3 * 1.0_real64) / (cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%axis_c * cell_particles(i,j,k)%particles(m)%axis_a**2 + Nfrag * fragradius**3)
+               cell_particles(i,j,k)%particles(m)%weight = INT(cell_particles(i,j,k)%particles(m)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(m)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(m)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%density))**(1._real64/3._real64)
+               cell_particles(i,j,k)%particles(m)%axis_c = cell_particles(i,j,k)%particles(m)%axis_a*remphi
+            ENDIF
+            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
+            rs_prof(k) = rs_prof(k) + Nfrag
+         ENDIF
+       ENDIF
+
+!
+!-- If the weighting factors are equal or the droplets of the same superdroplet collide,
+!-- the resultant droplet and aerosol mass is distributed evenly on the two interacting
+!-- computational particles.
+    ELSEIF ( cell_particles(i,j,k)%particles(n)%weight .EQ. cell_particles(i,j,k)%particles(m)%weight )  THEN
+
+       cell_particles(i,j,k)%particles(n)%weight = FLOOR( cell_particles(i,j,k)%particles(n)%weight / 2.0_real64, KIND=8 )
+       cell_particles(i,j,k)%particles(m)%weight = cell_particles(i,j,k)%particles(m)%weight - cell_particles(i,j,k)%particles(n)%weight
+
+       cell_particles(i,j,k)%particles(n)%mass_water = ( xn + xm ) * cell_particles(i,j,k)%particles(n)%weight
+       cell_particles(i,j,k)%particles(m)%mass_water = ( xn + xm ) * cell_particles(i,j,k)%particles(m)%weight
+
+       cell_particles(i,j,k)%particles(n)%mass_aero = ( xsn + xsm ) * cell_particles(i,j,k)%particles(n)%weight
+       cell_particles(i,j,k)%particles(m)%mass_aero = ( xsn + xsm ) * cell_particles(i,j,k)%particles(m)%weight
+
+       cell_particles(i,j,k)%particles(n)%in_surface_area = (xin + xim) * cell_particles(i,j,k)%particles(n)%weight
+       cell_particles(i,j,k)%particles(m)%in_surface_area = (xin + xim) * cell_particles(i,j,k)%particles(m)%weight
+      !
+      !--    If true, particle n and m will get IN due to this interaction
+         IF ( ABS(cell_particles(i,j,k)%particles(n)%particle_type) .EQ. 2  .OR.  ABS(cell_particles(i,j,k)%particles(m)%particle_type) .EQ. 2 )  THEN ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+            cell_particles(i,j,k)%particles(n)%particle_type = -2 ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+            cell_particles(i,j,k)%particles(m)%particle_type = -2 ! > 0: liquid, < 0: ice; |2|: with IN, |1|: without IN
+            IF (.not. config_state%flag_escapein) THEN
+               DO intype = 1,4
+                  sfc_in = cell_particles(i,j,k)%particles(n)%in_surface_area(intype) / REAL(cell_particles(i,j,k)%particles(n)%weight, KIND=real64)
+                  cell_particles(i,j,k)%particles(n)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(n)%freezing_temperature, t_frz(intype, sfc_in, parallel_state%parallel%rank+1))
+                  cell_particles(i,j,k)%particles(m)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(m)%freezing_temperature, t_frz(intype, sfc_in, parallel_state%parallel%rank+1))
+               ENDDO
+            ELSE
+               cell_particles(i,j,k)%particles(n)%freezing_temperature = MAX(cell_particles(i,j,k)%particles(n)%freezing_temperature, cell_particles(i,j,k)%particles(m)%freezing_temperature)
+               cell_particles(i,j,k)%particles(m)%freezing_temperature = cell_particles(i,j,k)%particles(n)%freezing_temperature
+            ENDIF
+         ELSE
+         !Both particles homogeneously nuclated
+            cell_particles(i,j,k)%particles(n)%particle_type = -1
+            cell_particles(i,j,k)%particles(m)%particle_type = -1
+         ENDIF
+!
+!--    Update of monomer number
+       IF ( n .EQ. j_int )  THEN
+          cell_particles(i,j,k)%particles(n)%n_monomer = cell_particles(i,j,k)%particles(n)%n_monomer
+          cell_particles(i,j,k)%particles(m)%n_monomer = cell_particles(i,j,k)%particles(n)%n_monomer
+       ELSE
+          cell_particles(i,j,k)%particles(n)%n_monomer = cell_particles(i,j,k)%particles(m)%n_monomer
+          cell_particles(i,j,k)%particles(m)%n_monomer = cell_particles(i,j,k)%particles(m)%n_monomer
+       ENDIF
+!
+!--    Update of rimed water mass
+       IF ( n .EQ. j_int )  THEN
+          cell_particles(i,j,k)%particles(m)%rimed_mass  = ( xrn + xm ) * cell_particles(i,j,k)%particles(n)%weight
+          cell_particles(i,j,k)%particles(n)%rimed_mass  = ( xrn + xm ) * cell_particles(i,j,k)%particles(m)%weight
+          dqf = xm * ( cell_particles(i,j,k)%particles(m)%weight + cell_particles(i,j,k)%particles(n)%weight )
+
+         !Check rime splintering
+         IF (config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmax) .and. (tabs_LCM(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
+            realnfrag = MAX((tabs_LCM(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(n)%weight * xm / critmass !Double this since we've previously halved particle n's multiplicity.
+            Nfrag = INT(realnfrag, KIND=8)
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            IF (MinN .gt. 0) THEN !Matching particle found in gridbox
+               cell_particles(i,j,k)%particles(n)%mass_water = cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(n)%rimed_mass = cell_particles(i,j,k)%particles(n)%rimed_mass - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%rimed_mass = cell_particles(i,j,k)%particles(MinN)%rimed_mass + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%weight = INT(cell_particles(i,j,k)%particles(MinN)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(MinN)%axis_c = (3.0_real64 * cell_particles(i,j,k)%particles(MinN)%mass_water  / (4.0_real64 * cell_particles(i,j,k)%particles(MinN)%weight * rho_ice * pi))**(1._real64/3._real64) !Set all particles to be isomorphic; should be okay if small
+               cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c
+               cell_particles(i,j,k)%particles(MinN)%density = rho_ice
+            ELSE !No matching particle found - assign to particle n
+               cell_particles(i,j,k)%particles(n)%density = ((cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64))*cell_particles(i,j,k)%particles(n)%density + REAL(Nfrag * fragmass, KIND=real64)*rho_ice) / cell_particles(i,j,k)%particles(n)%mass_water
+               remphi = cell_particles(i,j,k)%particles(n)%axis_c / cell_particles(i,j,k)%particles(n)%axis_a
+               remphi = (cell_particles(i,j,k)%particles(n)%weight * (cell_particles(i,j,k)%particles(n)%axis_c * cell_particles(i,j,k)%particles(n)%axis_a**2)*remphi + Nfrag * fragradius**3 * 1.0_real64) / (cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%axis_c * cell_particles(i,j,k)%particles(n)%axis_a**2 + Nfrag * fragradius**3)
+               cell_particles(i,j,k)%particles(n)%weight = INT(cell_particles(i,j,k)%particles(n)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(n)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(n)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%density))**(1._real64/3._real64)
+               cell_particles(i,j,k)%particles(n)%axis_c = cell_particles(i,j,k)%particles(n)%axis_a*remphi
+            ENDIF
+            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
+            rs_prof(k) = rs_prof(k) + Nfrag
+
+         ELSEIF(config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmid) .and. (tabs_LCM(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
+            realnfrag = MAX((tabs_LCM(i,j,k) - rstmin) / (3._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(n)%weight * xm / critmass !Double this since we've previously halved particle n's multiplicity.
+            Nfrag = INT(realnfrag, KIND=8)
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            IF (MinN .gt. 0) THEN !Matching particle found in gridbox
+               cell_particles(i,j,k)%particles(n)%mass_water = cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(n)%rimed_mass = cell_particles(i,j,k)%particles(n)%rimed_mass - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%rimed_mass = cell_particles(i,j,k)%particles(MinN)%rimed_mass + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%weight = INT(cell_particles(i,j,k)%particles(MinN)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(MinN)%axis_c = (3.0_real64 * cell_particles(i,j,k)%particles(MinN)%mass_water  / (4.0_real64 * cell_particles(i,j,k)%particles(MinN)%weight * rho_ice * pi))**(1._real64/3._real64) !Set all particles to be isomorphic; should be okay if small
+               cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c
+               cell_particles(i,j,k)%particles(MinN)%density = rho_ice
+               !No update of freezing temperature or IN/CCN mass; assume pure water in fragments
+            ELSE !No matching particle found - assign to particle n
+               cell_particles(i,j,k)%particles(n)%density = ((cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64))*cell_particles(i,j,k)%particles(n)%density + REAL(Nfrag * fragmass, KIND=real64)*rho_ice) / cell_particles(i,j,k)%particles(n)%mass_water
+               remphi = cell_particles(i,j,k)%particles(n)%axis_c / cell_particles(i,j,k)%particles(n)%axis_a
+               remphi = (cell_particles(i,j,k)%particles(n)%weight * (cell_particles(i,j,k)%particles(n)%axis_c * cell_particles(i,j,k)%particles(n)%axis_a**2)*remphi + Nfrag * fragradius**3 * 1.0_real64) / (cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%axis_c * cell_particles(i,j,k)%particles(n)%axis_a**2 + Nfrag * fragradius**3)
+               cell_particles(i,j,k)%particles(n)%weight = INT(cell_particles(i,j,k)%particles(n)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(n)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(n)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%density))**(1._real64/3._real64)
+               cell_particles(i,j,k)%particles(n)%axis_c = cell_particles(i,j,k)%particles(n)%axis_a*remphi
+            ENDIF
+            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
+            rs_prof(k) = rs_prof(k) + Nfrag
+         ENDIF
+       ELSE
+          cell_particles(i,j,k)%particles(m)%rimed_mass  = ( xrm + xn ) * cell_particles(i,j,k)%particles(n)%weight
+          cell_particles(i,j,k)%particles(n)%rimed_mass  = ( xrm + xn ) * cell_particles(i,j,k)%particles(m)%weight
+          dqf = xn * ( cell_particles(i,j,k)%particles(m)%weight + cell_particles(i,j,k)%particles(n)%weight )
+
+         !Check rime splintering
+         IF (config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmax) .and. (tabs_LCM(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
+            realnfrag = MAX((tabs_LCM(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
+            Nfrag = INT(realnfrag, KIND=8)
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            IF (MinN .gt. 0) THEN !Matching particle found in gridbox
+               cell_particles(i,j,k)%particles(m)%mass_water = cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(m)%rimed_mass = cell_particles(i,j,k)%particles(m)%rimed_mass - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%rimed_mass = cell_particles(i,j,k)%particles(MinN)%rimed_mass + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%weight = INT(cell_particles(i,j,k)%particles(MinN)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(MinN)%axis_c = (3.0_real64 * cell_particles(i,j,k)%particles(MinN)%mass_water  / (4.0_real64 * cell_particles(i,j,k)%particles(MinN)%weight * rho_ice * pi))**(1._real64/3._real64) !Set all particles to be isomorphic; should be okay if small
+               cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c
+               cell_particles(i,j,k)%particles(MinN)%density = rho_ice
+            ELSE !No matching particle found - assign to particle n
+               cell_particles(i,j,k)%particles(m)%density = ((cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64))*cell_particles(i,j,k)%particles(m)%density + REAL(Nfrag * fragmass, KIND=real64)*rho_ice) / cell_particles(i,j,k)%particles(m)%mass_water
+               remphi = cell_particles(i,j,k)%particles(m)%axis_c / cell_particles(i,j,k)%particles(m)%axis_a
+               remphi = (cell_particles(i,j,k)%particles(m)%weight * (cell_particles(i,j,k)%particles(m)%axis_c * cell_particles(i,j,k)%particles(m)%axis_a**2)*remphi + Nfrag * fragradius**3 * 1.0_real64) / (cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%axis_c * cell_particles(i,j,k)%particles(m)%axis_a**2 + Nfrag * fragradius**3)
+               cell_particles(i,j,k)%particles(m)%weight = INT(cell_particles(i,j,k)%particles(m)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(m)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(m)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%density))**(1._real64/3._real64)
+               cell_particles(i,j,k)%particles(m)%axis_c = cell_particles(i,j,k)%particles(m)%axis_a*remphi
+            ENDIF
+            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
+            rs_prof(k) = rs_prof(k) + Nfrag
+
+         ELSEIF(config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmid) .and. (tabs_LCM(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
+            realnfrag = MAX((tabs_LCM(i,j,k) - rstmin) / (3._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
+            Nfrag = INT(realnfrag, KIND=8)
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            IF (MinN .gt. 0) THEN !Matching particle found in gridbox
+               cell_particles(i,j,k)%particles(m)%mass_water = cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(m)%rimed_mass = cell_particles(i,j,k)%particles(m)%rimed_mass - REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%rimed_mass = cell_particles(i,j,k)%particles(MinN)%rimed_mass + REAL(Nfrag * fragmass, KIND=real64)
+               cell_particles(i,j,k)%particles(MinN)%weight = INT(cell_particles(i,j,k)%particles(MinN)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(MinN)%axis_c = (3.0_real64 * cell_particles(i,j,k)%particles(MinN)%mass_water  / (4.0_real64 * cell_particles(i,j,k)%particles(MinN)%weight * rho_ice * pi))**(1._real64/3._real64) !Set all particles to be isomorphic; should be okay if small
+               cell_particles(i,j,k)%particles(MinN)%axis_a = cell_particles(i,j,k)%particles(MinN)%axis_c
+               cell_particles(i,j,k)%particles(MinN)%density = rho_ice
+               !No update of freezing temperature or IN/CCN mass; assume pure water in fragments
+            ELSE !No matching particle found - assign to particle n
+               cell_particles(i,j,k)%particles(m)%density = ((cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64))*cell_particles(i,j,k)%particles(m)%density + REAL(Nfrag * fragmass, KIND=real64)*rho_ice) / cell_particles(i,j,k)%particles(m)%mass_water
+               remphi = cell_particles(i,j,k)%particles(m)%axis_c / cell_particles(i,j,k)%particles(m)%axis_a
+               remphi = (cell_particles(i,j,k)%particles(m)%weight * (cell_particles(i,j,k)%particles(m)%axis_c * cell_particles(i,j,k)%particles(m)%axis_a**2)*remphi + Nfrag * fragradius**3 * 1.0_real64) / (cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%axis_c * cell_particles(i,j,k)%particles(m)%axis_a**2 + Nfrag * fragradius**3)
+               cell_particles(i,j,k)%particles(m)%weight = INT(cell_particles(i,j,k)%particles(m)%weight + Nfrag, KIND=8)
+               cell_particles(i,j,k)%particles(m)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(m)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%density))**(1._real64/3._real64)
+               cell_particles(i,j,k)%particles(m)%axis_c = cell_particles(i,j,k)%particles(m)%axis_a*remphi
+            ENDIF
+            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
+            rs_prof(k) = rs_prof(k) + Nfrag
+         ENDIF
+       ENDIF
+!
+!--    Update of axes and densities
+       cell_particles(i,j,k)%particles(m)%density  = REAL( rho_apparent, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%density  = REAL( rho_apparent, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%axis_a  = REAL( aaxis, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%axis_a  = REAL( aaxis, KIND=real64 )
+       cell_particles(i,j,k)%particles(m)%axis_c  = REAL( caxis, KIND=real64 )
+       cell_particles(i,j,k)%particles(n)%axis_c  = REAL( caxis, KIND=real64 )
+
+!--    Update cold fraction of both particles
+       cell_particles(i,j,k)%particles(n)%cold_fraction = 1.0_real64
+       cell_particles(i,j,k)%particles(m)%cold_fraction = 1.0_real64
+
+    ENDIF
+!
+!--    Riming and freezing profile
+       rim_prof(k) = rim_prof(k) + dqf
+       frz_prof(k) = frz_prof(k) + dqf
+       riming_mass(i,j,k) = riming_mass(i,j,k) + dqf
+!
+!-- Compute change of temperature due to freezing
+    tabs_LCM(i,j,k)             = tabs_LCM(i,j,k) + ( fac_fus * dqf ) / ( REAL(grid_state%dV(k), KIND=real64) * host_fields%density%values(1,1,k) )
+    absolute_supersaturation(i,j,k)      = qv_LCM(i,j,k) - qsatw( tabs_LCM(i,j,k), host_fields%pressure%values(1,1,k) ) !absolute supersaturation
+    last_temperature(i,j,k)   = tabs_LCM(i,j,k) ! temperature at last timestep
+
+    relative_supersaturation(i,j,k)    = absolute_supersaturation(i,j,k) / qsatw( tabs_LCM(i,j,k), host_fields%pressure%values(1,1,k) ) !relative supersaturation
+
+ END SUBROUTINE update_riming
 END MODULE lcm_collision
