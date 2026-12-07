@@ -23,6 +23,7 @@ module lcm_microphysics_state
    public :: icebreak_number, icebrk_prof
    public :: aggregation_mass, agg_prof
    public :: shattering_number, ds_prof
+   public :: d2_number, d2_prof
    public :: tabs_LCM, qv_LCM, absolute_supersaturation, relative_supersaturation, last_temperature
    public :: qsatw_liquid, esatw_liquid
 
@@ -49,6 +50,7 @@ module lcm_microphysics_state
    real(real64), allocatable :: icebreak_number(:,:,:), icebrk_prof(:)
    real(real64), allocatable :: aggregation_mass(:,:,:), agg_prof(:)
    real(real64), allocatable :: shattering_number(:,:,:), ds_prof(:)
+   real(real64), allocatable :: d2_number(:,:,:), d2_prof(:)
 
 contains
 
@@ -106,6 +108,9 @@ contains
       allocate(shattering_number(nx,ny,nz), ds_prof(nz))
       shattering_number = 0.0_real64
       ds_prof = 0.0_real64
+      allocate(d2_number(nx,ny,nz), d2_prof(nz))
+      d2_number = 0.0_real64
+      d2_prof = 0.0_real64
       allocate(tabs_LCM(nx,ny,nz), qv_LCM(nx,ny,nz), last_temperature(nx,ny,nz), &
                absolute_supersaturation(nx,ny,nz), relative_supersaturation(nx,ny,nz))
    end subroutine lcm_initialize_microphysics_state
