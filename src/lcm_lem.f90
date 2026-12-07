@@ -8,8 +8,7 @@ module lcm_lem
    use iso_fortran_env, only: real64
    use lcm_types, only: lcm_particle_t
    use lcm_parameters, only: pi, fac_cond, gravity, specific_heat_dry_air
-
-   use lcm_saturation, only: qsatw
+   use lcm_microphysics_state, only: qsatw_liquid
 
    implicit none
    private
