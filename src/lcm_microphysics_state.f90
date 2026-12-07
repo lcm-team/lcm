@@ -27,6 +27,7 @@ module lcm_microphysics_state
    public :: riming_mass, rime_splinter_number, rim_prof, frz_prof, rs_prof
    public :: tabs_LCM, qv_LCM, absolute_supersaturation, relative_supersaturation, last_temperature
    public :: qsatw_liquid, esatw_liquid
+   public :: esati
 
    real(real64), allocatable :: transported_temperature(:,:,:)
    real(real64), allocatable :: transported_pressure(:,:,:)
@@ -184,5 +185,44 @@ contains
          exp(17.625_real64 * (temperature - 273.15_real64) / &
              max(temperature - 30.11_real64, 1.0_real64))
    end function esatw_liquid
+
+! SAM saturation helpers below return pressure in hPa, as in SRC/sat.f90.
+REAL(real64) function esatw(t)
+use iso_fortran_env, only: real64
+implicit none
+REAL(real64), intent(in) :: t   ! temperature (K)
+REAL(real64) a0,a1,a2,a3,a4,a5,a6,a7,a8
+data a0,a1,a2,a3,a4,a5,a6,a7,a8 /&
+!       6.105851, 0.4440316, 0.1430341e-1, &
+!        0.2641412e-3, 0.2995057e-5, 0.2031998e-7, &
+!        0.6936113e-10, 0.2564861e-13,-0.3704404e-15/
+        6.11239921_real64, 0.443987641_real64, 0.142986287e-1_real64, &
+       0.264847430e-3_real64, 0.302950461e-5_real64, 0.206739458e-7_real64, &
+       0.640689451e-10_real64, -0.952447341e-13_real64,-0.976195544e-15_real64/
+REAL(real64) dt
+dt = max(-80._real64,t-273.16_real64)
+esatw = a0 + dt*(a1+dt*(a2+dt*(a3+dt*(a4+dt*(a5+dt*(a6+dt*(a7+a8*dt)))))))
+end function esatw
+
+REAL(real64) function esati(t)
+use iso_fortran_env, only: real64
+implicit none
+REAL(real64), intent(in) :: t   ! temperature (K)
+REAL(real64) a0,a1,a2,a3,a4,a5,a6,a7,a8
+data a0,a1,a2,a3,a4,a5,a6,a7,a8 /&
+        6.11147274_real64, 0.503160820_real64, 0.188439774e-1_real64, &
+        0.420895665e-3_real64, 0.615021634e-5_real64,0.602588177e-7_real64, &
+        0.385852041e-9_real64, 0.146898966e-11_real64, 0.252751365e-14_real64/
+REAL(real64) dt
+if(t.gt.273.15_real64) then
+  esati = esatw(t)
+else if(t.gt.185._real64) then
+  dt = t-273.16_real64
+  esati = a0 + dt*(a1+dt*(a2+dt*(a3+dt*(a4+dt*(a5+dt*(a6+dt*(a7+a8*dt)))))))
+else   ! use some additional interpolation below 184K
+  dt = max(-100._real64,t-273.16_real64)
+  esati = 0.00763685_real64 + dt*(0.000151069_real64+dt*7.48215e-07_real64)
+end if
+end function esati
 
 end module lcm_microphysics_state

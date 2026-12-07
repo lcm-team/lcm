@@ -1,4 +1,4 @@
-!> Port of SAM micro_coll.f90 lines 1-3331, retaining SAM names and layout.
+!> Port of SAM micro_coll.f90 lines 1-3429, retaining SAM names and layout.
 !! Reference commit: d19664a04378bd35552f529326369fc45b297495
 !! Helper bodies will follow micro_collision in the same order as SAM.
 !! Incomplete source port: not included in the build or called by lcm_advance.
@@ -2623,8 +2623,8 @@ END SUBROUTINE update_icebreak_sullivan
 
     REAL(real64) :: rho_apparent, rho_max, rho_min, rho_crit, V_j, V_k, V_max, x_j,    &
             x_k, xrm, xrn, aaxis, caxis, xn, xm, xsn, xsm, dqf,                &
-            phi_j, r_k, rho_rime, N_Re, N_St, r_j, T_surface,           &
-            f_v_impact, T_surface_local, v_impact, rho_rime_HP85, sfc_in,      &
+            phi_j, r_k, rho_rime, N_Re, N_St, r_j,           &
+            T_surface_local, v_impact, rho_rime_HP85, sfc_in,      &
             minmass, realnfrag, remphi
     REAL(real64), DIMENSION(4) :: xim, xin
     REAL(real64) :: therco_local, diffelq_local
@@ -3231,4 +3231,107 @@ END SUBROUTINE update_icebreak_sullivan
     relative_supersaturation(i,j,k)    = absolute_supersaturation(i,j,k) / qsatw( tabs_LCM(i,j,k), host_fields%pressure%values(1,1,k) ) !relative supersaturation
 
  END SUBROUTINE update_riming
+
+ REAL(real64) FUNCTION T_surface(T_int,q_int,p_int,therco,diffelq)
+!
+!-- Estimate surface temperature of rimed ice crystal (no gas kinetic effects)
+    USE iso_fortran_env, ONLY: real64
+    USE lcm_parameters, ONLY: lsub => latent_heat_sublimation, rv, rgas
+    USE lcm_microphysics_state, ONLY: esati
+
+    IMPLICIT NONE
+
+    REAL(real64), INTENT(IN)  :: T_int, q_int, p_int,therco,diffelq
+    REAL(real64)              :: esati_pre, e_a, supersat_ice, C_ice_pre, drho
+!
+!-- Get ambient supersaturation with respect to ice
+    esati_pre    = esati( T_int )
+    ! Standalone pressure is Pa; SAM esati returns hPa.
+    e_a          = q_int * ( p_int / 100.0_real64 ) / ( q_int + rgas / rv )
+    supersat_ice = e_a / esati_pre - 1.0_real64
+!
+!-- Prefactor in diffusional growth equation
+    C_ice_pre  = 1.0_real64 / ( rv * T_int / ( 100.0_real64 * esati_pre * diffelq ) +  &
+                         ( lsub / ( rv * T_int ) - 1.0_real64 ) * lsub /        &
+                         ( therco * T_int )                              &
+                      )
+!
+!-- Excess water vapor density abover surface (without gas kinetic effects)
+    drho = C_ice_pre * supersat_ice / diffelq ! because dmdt = 4 * pi * C_pre * diff_coeff * f_vent * drho = 4 * pi * C_pre * G_pre * f_vent * supersat_ice <==> drho = G_pre * supersat_ice / diff_coeff
+!
+!-- Surface temperature
+    T_surface = T_int + lsub * diffelq / therco * drho
+    RETURN
+
+ END FUNCTION T_surface
+
+ REAL(real64) FUNCTION f_v_impact(N_Re, N_St)
+    USE iso_fortran_env, ONLY: real64
+!
+!-- Calculate impact velocity of liquid droplets on ice crystal (riming) following Rasmussen and Heymsfield (1985, JAS)
+    IMPLICIT NONE
+
+    REAL(real64), INTENT(IN) :: N_Re, N_St
+    REAL(real64)             :: f_v_impact_300, f_v_impact_100,        &
+                        f_v_impact_30, f_v_impact_10, WW
+
+
+    WW = LOG10(N_St)
+
+    IF ( N_Re .GT. 300.0_real64 )  THEN
+
+       f_v_impact = 0.356_real64  + 0.4738_real64 * WW - 0.1233_real64  * WW**2 - 0.1618_real64 * WW**3 + 0.08087_real64 * WW**4
+       IF ( N_St .GT. 10.0_real64 )  f_v_impact = 0.63_real64
+       IF ( N_St .LT. 0.1_real64 )   f_v_impact = 0.0_real64
+
+    ELSEIF ( N_Re .GT. 100.0_real64  .AND.  N_Re .LE. 300.0_real64 )  THEN
+
+       f_v_impact_300 = 0.356_real64  + 0.4738_real64 * WW - 0.1233_real64  * WW**2 - 0.1618_real64 * WW**3 + 0.08087_real64 * WW**4
+       IF ( N_St .GT. 10.0_real64 )  f_v_impact_300 = 0.63_real64
+       IF ( N_St .LT. 0.1_real64 )   f_v_impact_300 = 0.0_real64
+
+       f_v_impact_100 = 0.3272_real64 + 0.4907_real64 * WW - 0.09452_real64 * WW**2 - 0.1906_real64 * WW**3 + 0.07105_real64 * WW**4
+       IF ( N_St .GT. 10.0_real64 )  f_v_impact_100 = 0.61_real64
+       IF ( N_St .LT. 0.1_real64 )   f_v_impact_100 = 0.0_real64
+
+       f_v_impact = f_v_impact_100 + ( f_v_impact_300 - f_v_impact_100 ) / 200.0_real64  * ( N_Re - 100.0_real64 )
+
+    ELSEIF ( N_Re .GT. 30.0_real64  .AND.  N_Re .LE. 100.0_real64 )  THEN
+
+       f_v_impact_100 = 0.3272_real64 + 0.4907_real64 * WW - 0.09452_real64 * WW**2 - 0.1906_real64 * WW**3 + 0.07105_real64 * WW**4
+       IF ( N_St .GT. 10.0_real64 )  f_v_impact_100 = 0.61_real64
+       IF ( N_St .LT. 0.1_real64 )   f_v_impact_100 = 0.0_real64
+
+       f_v_impact_30  = 0.2927_real64 + 0.5085_real64 * WW - 0.03453_real64 * WW**2 - 0.2184_real64 * WW**3 + 0.03595_real64 * WW**4
+       IF ( N_St .GT. 10.0_real64 )  f_v_impact_30 = 0.59_real64
+       IF ( N_St .LT. 0.1_real64 )   f_v_impact_30 = 0.0_real64
+
+       f_v_impact = f_v_impact_30 + ( f_v_impact_100 - f_v_impact_30 ) / 70.0_real64  * ( N_Re - 30.0_real64 )
+
+    ELSEIF ( N_Re .GT. 10.0_real64  .AND.  N_Re .LE. 30.0_real64 )  THEN
+
+       f_v_impact_30 = 0.3272_real64 + 0.4907_real64 * WW - 0.09452_real64 * WW**2 - 0.1906_real64 * WW**3 + 0.07105_real64 * WW**4
+       IF ( N_St .GT. 10.0_real64 )  f_v_impact_30 = 0.59_real64
+       IF ( N_St .LT. 0.1_real64 )   f_v_impact_30 = 0.0_real64
+
+       f_v_impact_10 = 0.1701_real64 + 0.7246_real64 * WW + 0.2257_real64  * WW**2 - 1.13_real64   * WW**3 + 0.5756_real64  * WW**4
+       IF ( N_St .GT. 10.0_real64 )  f_v_impact_10 = 0.57_real64
+       IF ( N_St .LT. 0.4_real64 )   f_v_impact_10 = 0.0_real64
+
+       f_v_impact = f_v_impact_10 + ( f_v_impact_30 - f_v_impact_10 ) / 20.0_real64  * ( N_Re - 10.0_real64 )
+
+    ELSE ! ELSEIF ( N_Re .LE. 10.0 )  THEN
+
+       f_v_impact = 0.1701_real64 + 0.7246_real64 * WW + 0.2257_real64  * WW**2 - 1.13_real64   * WW**3 + 0.5756_real64  * WW**4
+       IF ( N_St .GT. 10.0_real64 )  f_v_impact = 0.57_real64
+       IF ( N_St .LT. 0.4_real64 )   f_v_impact = 0.0_real64
+
+    ENDIF
+
+    f_v_impact = MAX( f_v_impact, 0.0_real64 )
+
+    RETURN
+
+ END FUNCTION f_v_impact
+
 END MODULE lcm_collision
