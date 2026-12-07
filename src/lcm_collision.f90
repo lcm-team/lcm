@@ -2772,8 +2772,8 @@ END SUBROUTINE update_icebreak_sullivan
          IF (config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmax) .and. (tabs_LCM(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
             realnfrag = MAX((tabs_LCM(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xm / critmass
             Nfrag = INT(realnfrag, KIND=8)
-            ! Preserve SAM's +n_start offset (+1 here); receiver index is pending review.
-            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            ! Cell-local MINLOC returns the particle index directly; correct SAM's extra offset.
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
                !IF (cell_particles(i,j,k)%particles(MinN)%mass_water / cell_particles(i,j,k)%particles(MinN)%weight .gt. 10.0*fragmass) THEN
                   !print*, "LCM WARNING! Matching particle mass is much larger than rime splinter mass! Relative mismatch is ", cell_particles(i,j,k)%particles(MinN)%mass_water / cell_particles(i,j,k)%particles(MinN)%weight / fragmass
@@ -2800,7 +2800,7 @@ END SUBROUTINE update_icebreak_sullivan
          ELSEIF(config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmid) .and. (tabs_LCM(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
             realnfrag = MAX((tabs_LCM(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xm / critmass
             Nfrag = INT(realnfrag, KIND=8)
-            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
                !IF (cell_particles(i,j,k)%particles(MinN)%mass_water / cell_particles(i,j,k)%particles(MinN)%weight .gt. 10.0*fragmass) THEN
                   !print*, "LCM WARNING! Matching particle mass is much larger than rime splinter mass! Relative mismatch is ", cell_particles(i,j,k)%particles(MinN)%mass_water / cell_particles(i,j,k)%particles(MinN)%weight / fragmass
@@ -2836,7 +2836,7 @@ END SUBROUTINE update_icebreak_sullivan
          IF (config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmax) .and. (tabs_LCM(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
             realnfrag = MAX((tabs_LCM(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xn / critmass
             Nfrag = INT(realnfrag, KIND=8)
-            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
                !IF (cell_particles(i,j,k)%particles(MinN)%mass_water / cell_particles(i,j,k)%particles(MinN)%weight .gt. 10.0*fragmass) THEN
                   !print*, "LCM WARNING! Matching particle mass is much larger than rime splinter mass! Relative mismatch is ", cell_particles(i,j,k)%particles(MinN)%mass_water / cell_particles(i,j,k)%particles(MinN)%weight / fragmass
@@ -2863,7 +2863,7 @@ END SUBROUTINE update_icebreak_sullivan
          ELSEIF(config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmid) .and. (tabs_LCM(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
             realnfrag = MAX((tabs_LCM(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xm / critmass
             Nfrag = INT(realnfrag, KIND=8)
-            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
                cell_particles(i,j,k)%particles(n)%mass_water = cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
                cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
@@ -2940,7 +2940,7 @@ END SUBROUTINE update_icebreak_sullivan
          IF (config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmax) .and. (tabs_LCM(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
             realnfrag = MAX((tabs_LCM(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
             Nfrag = INT(realnfrag, KIND=8)
-            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
                cell_particles(i,j,k)%particles(m)%mass_water = cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
                cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
@@ -2964,7 +2964,7 @@ END SUBROUTINE update_icebreak_sullivan
          ELSEIF(config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmid) .and. (tabs_LCM(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
             realnfrag = MAX((tabs_LCM(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
             Nfrag = INT(realnfrag, KIND=8)
-            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
                cell_particles(i,j,k)%particles(m)%mass_water = cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
                cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
@@ -2996,7 +2996,7 @@ END SUBROUTINE update_icebreak_sullivan
          IF (config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmax) .and. (tabs_LCM(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
             realnfrag = MAX((tabs_LCM(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xm / critmass
             Nfrag = INT(realnfrag, KIND=8)
-            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
                cell_particles(i,j,k)%particles(m)%mass_water = cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
                cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
@@ -3020,7 +3020,7 @@ END SUBROUTINE update_icebreak_sullivan
          ELSEIF(config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmid) .and. (tabs_LCM(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
             realnfrag = MAX((tabs_LCM(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
             Nfrag = INT(realnfrag, KIND=8)
-            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
                cell_particles(i,j,k)%particles(m)%mass_water = cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
                cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
@@ -3101,7 +3101,7 @@ END SUBROUTINE update_icebreak_sullivan
          IF (config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmax) .and. (tabs_LCM(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
             realnfrag = MAX((tabs_LCM(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(n)%weight * xm / critmass !Double this since we've previously halved particle n's multiplicity.
             Nfrag = INT(realnfrag, KIND=8)
-            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
                cell_particles(i,j,k)%particles(n)%mass_water = cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
                cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
@@ -3125,7 +3125,7 @@ END SUBROUTINE update_icebreak_sullivan
          ELSEIF(config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmid) .and. (tabs_LCM(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
             realnfrag = MAX((tabs_LCM(i,j,k) - rstmin) / (3._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(n)%weight * xm / critmass !Double this since we've previously halved particle n's multiplicity.
             Nfrag = INT(realnfrag, KIND=8)
-            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
                cell_particles(i,j,k)%particles(n)%mass_water = cell_particles(i,j,k)%particles(n)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
                cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
@@ -3156,7 +3156,7 @@ END SUBROUTINE update_icebreak_sullivan
          IF (config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmax) .and. (tabs_LCM(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
             realnfrag = MAX((tabs_LCM(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
             Nfrag = INT(realnfrag, KIND=8)
-            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
                cell_particles(i,j,k)%particles(m)%mass_water = cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
                cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
@@ -3180,7 +3180,7 @@ END SUBROUTINE update_icebreak_sullivan
          ELSEIF(config_state%switch_rs .and. (tabs_LCM(i,j,k) .le. rstmid) .and. (tabs_LCM(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
             realnfrag = MAX((tabs_LCM(i,j,k) - rstmin) / (3._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
             Nfrag = INT(realnfrag, KIND=8)
-            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) + 1 !Assign splinters to smallest ice particle in gridbox
+            MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
                cell_particles(i,j,k)%particles(m)%mass_water = cell_particles(i,j,k)%particles(m)%mass_water - REAL(Nfrag * fragmass, KIND=real64)
                cell_particles(i,j,k)%particles(MinN)%mass_water = cell_particles(i,j,k)%particles(MinN)%mass_water + REAL(Nfrag * fragmass, KIND=real64)
