@@ -1,15 +1,16 @@
 program test_condensation_growth_options
    use iso_fortran_env, only: int64, real64
    use lcm_diffusional_growth, only: lcm_apply_diffusional_growth
-   use lcm_host_interface, only: lcm_set_thermodynamic_history
-   use lcm_microphysics_state, only: lcm_get_cell_mean_history, lcm_prepare_microphysics_fields, &
+   use lcm_host_interface, only: lcm_set_thermodynamic_history, lcm_get_thermodynamic_fields
+   use lcm_microphysics_state, only: lcm_get_cell_mean_history, qsatw_liquid, &
       tabs_LCM, qv_LCM, absolute_supersaturation, relative_supersaturation, last_temperature
    use lcm_grid_state, only: grid_state
+   use lcm_coupling, only: lcm_couple_from_host
    use lcm_host_fields, only: host_fields
    use lcm_config_state, only: config_state, lcm_set_config
    use lcm_parameters, only: pi, rho_liq, gravity, specific_heat_dry_air, fac_cond
    use lcm_particle_state, only: cell_particles, lcm_add_particle, &
-                                 lcm_reset_particle_cells, qsatw_liquid, cell_tabs_lcm
+                                 lcm_reset_particle_cells
    use lcm_types, only: lcm_particle_t, liquid_no_in
    use minimal_les_host, only: minimal_host_config, minimal_host_static_energy, &
                                minimal_host_qv, minimal_host_pressure, minimal_host_density, &
@@ -123,6 +124,9 @@ contains
 
    subroutine assert_shared_temperature_lifecycle()
       real(real64) :: water_before, temperature_before, vapor_before, mixing_ratio_change, ignored
+      real(real64) :: returned_energy(minimal_host_nx_local,minimal_host_ny_local,minimal_host_nz)
+      real(real64) :: returned_vapor(minimal_host_nx_local,minimal_host_ny_local,minimal_host_nz)
+      real(real64) :: saved_history(3), current_history(3), gamaz
 
       ignored = run_growth_case(0.004_real64)
       ! Model a temperature increment from another process between two growth calls.
@@ -133,11 +137,27 @@ contains
       call lcm_apply_diffusional_growth(0.5_real64,minimal_host_config%nstep_lcm_init+1)
       mixing_ratio_change = (cell_particles(1,1,1)%particles(1)%mass_water - water_before) / &
          (real(grid_state%dV(1),real64) * minimal_host_density(1))
-      call assert_close(cell_tabs_lcm(1,1,1),temperature_before + fac_cond * mixing_ratio_change, &
+      call assert_close(tabs_LCM(1,1,1),temperature_before + fac_cond * mixing_ratio_change, &
                         'growth preserves heating from the previous process')
       call assert_close(qv_LCM(1,1,1),vapor_before - mixing_ratio_change, 'growth preserves working vapor')
-      call lcm_prepare_microphysics_fields()
-      call assert_close(cell_tabs_lcm(1,1,1),test_temperature,'next advance starts from supplied host state')
+      ! The public host output returns the accumulated process results, not the inputs.
+      gamaz = gravity / specific_heat_dry_air * minimal_host_z_center(1)
+      call lcm_get_cell_mean_history(1,1,1,saved_history(1),saved_history(2),saved_history(3))
+      call lcm_get_thermodynamic_fields(returned_energy,returned_vapor)
+      call assert_close(returned_energy(1,1,1),tabs_LCM(1,1,1)+gamaz,'host receives updated static energy')
+      call assert_close(returned_vapor(1,1,1),qv_LCM(1,1,1),'host receives updated vapor')
+      returned_energy = 0.0_real64
+      returned_vapor = 0.0_real64
+      call assert_close(tabs_LCM(1,1,1),temperature_before+fac_cond*mixing_ratio_change, &
+                        'host output arrays do not alias shared fields')
+      call lcm_couple_from_host()
+      call lcm_get_cell_mean_history(1,1,1,current_history(1),current_history(2),current_history(3))
+      call assert_true(all(current_history==saved_history),'coupling does not overwrite transported history')
+      call lcm_get_thermodynamic_fields(returned_energy,returned_vapor)
+      call assert_true(all(abs(returned_energy-minimal_host_static_energy)<1.0e-12_real64), &
+                       'static energy round trip across every cell and level')
+      call assert_true(all(returned_vapor==minimal_host_qv),'vapor round trip across every cell and level')
+      call assert_close(tabs_LCM(1,1,1),test_temperature,'next advance starts from supplied host state')
       call assert_close(qv_LCM(1,1,1),minimal_host_qv(1,1,1),'next advance refreshes vapor once')
    end subroutine assert_shared_temperature_lifecycle
 
@@ -232,15 +252,15 @@ contains
          history_qv = minimal_host_qv
       endif
       call lcm_set_thermodynamic_history(history_temperature, history_pressure, history_qv)
-      call lcm_prepare_microphysics_fields()
+      call lcm_couple_from_host()
       water_before = cell_particles(1,1,1)%particles(1)%mass_water
-      temperature_before = cell_tabs_lcm(1,1,1)
+      temperature_before = tabs_LCM(1,1,1)
       vapor_before = qv_LCM(1,1,1)
       call lcm_apply_diffusional_growth(0.5_real64, minimal_host_config%nstep_lcm_init + 1)
       mass_after = cell_particles(1,1,1)%particles(1)%mass_water
       mixing_ratio_change = (mass_after - water_before) / &
          (real(grid_state%dV(1),real64) * minimal_host_density(1))
-      call assert_close(cell_tabs_lcm(1,1,1), temperature_before + fac_cond * mixing_ratio_change, &
+      call assert_close(tabs_LCM(1,1,1), temperature_before + fac_cond * mixing_ratio_change, &
                         'condensation/evaporation changes the shared cell temperature')
       call assert_close(qv_LCM(1,1,1), vapor_before - mixing_ratio_change, &
                         'condensation/evaporation changes shared cell vapor')

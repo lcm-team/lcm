@@ -7,7 +7,8 @@ module lcm_initialization_state
    use iso_fortran_env, only: int64
    use lcm_config_state, only: config_is_set, config_state
    use lcm_host_fields, only: host_fields
-   use lcm_microphysics_state, only: lcm_initialize_microphysics_state
+   use lcm_microphysics_state, only: lcm_initialize_microphysics_state, last_temperature, tabs_LCM
+   use lcm_coupling, only: lcm_couple_from_host
    use lcm_grid_state, only: grid_state
    use lcm_particle_state, only: lcm_allocate_particle_cells, &
                                  lcm_initialize_computational_particles
@@ -56,6 +57,8 @@ contains
       endif
       call validate_initialization_fields()
       call lcm_initialize_microphysics_state()
+      call lcm_couple_from_host()
+      last_temperature = tabs_LCM
 
       if (config_state%start_from_restart) then
          call initialize_lcm_from_restart()

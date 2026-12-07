@@ -22,10 +22,10 @@ module lcm_diffusional_growth
    use lcm_microphysics_state, only: lcm_get_cell_mean_history, &
       lcm_reset_condensation_diagnostics, &
       lcm_add_condensation_diagnostics, tabs_LCM, qv_LCM, &
-      absolute_supersaturation, relative_supersaturation, last_temperature
+      absolute_supersaturation, relative_supersaturation, last_temperature, &
+      qsatw_liquid, esatw_liquid
    use lcm_particle_state, only: cell_particles, &
-                                 particle_aerosol_radius, particle_bfactor, &
-                                 cell_tabs_lcm
+                                 particle_aerosol_radius, particle_bfactor
    use lcm_lem, only: lcm_lem_growth_context_t, &
                       lcm_lem_particle_supersaturation, &
                       lcm_lem_apply_growth_feedback
@@ -87,7 +87,7 @@ contains
       count = cell_particles(i,j,k)%count
       if (count == 0) return
 
-      temperature = cell_tabs_lcm(i, j, k)
+      temperature = tabs_LCM(i,j,k)
       pressure = host_fields%pressure%values(1,1,k)
       air_density = host_fields%density%values(1,1,k)
       ! Legacy hosts use the density profile for both purposes. A host supplying

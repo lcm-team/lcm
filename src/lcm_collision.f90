@@ -2226,13 +2226,13 @@ END SUBROUTINE update_icebreak_sullivan
  SUBROUTINE update_shattering(m,n,i,j,k,nfrag_tot,nfrag_b,nfrag_s)
 
     USE iso_fortran_env, ONLY: real64
-    USE lcm_particle_state, ONLY: cell_particles, qsatw => qsatw_liquid
+    USE lcm_particle_state, ONLY: cell_particles
     USE lcm_grid_state, ONLY: grid_state
     USE lcm_host_fields, ONLY: host_fields
     USE lcm_parameters, ONLY: pi, rho_ice, fac_fus
     USE lcm_microphysics_state, ONLY: shattering_number, ds_prof, tabs_LCM, qv_LCM, &
                                      absolute_supersaturation, last_temperature, &
-                                     relative_supersaturation
+                                     relative_supersaturation, qsatw => qsatw_liquid
 
     IMPLICIT NONE
 

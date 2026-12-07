@@ -7,8 +7,8 @@
 !! the existing particles.
 module lcm_particle_state
    use iso_fortran_env, only: int64, real64
-   use lcm_microphysics_state, only: cell_tabs_lcm, cell_absolute_temperature, &
-                                    qsatw_liquid, esatw_liquid
+   use lcm_microphysics_state, only: tabs_LCM, qv_LCM, cell_absolute_temperature, &
+                                    qsatw_liquid
    use lcm_config_state, only: config_state
    use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
@@ -72,8 +72,6 @@ module lcm_particle_state
    public :: lcm_update_particle_cell_ownership
    public :: set_particle_position
    public :: particle_random_seed_id
-   public :: cell_tabs_lcm
-   public :: cell_absolute_temperature
    public :: inverse_error_function_approx
    public :: ice_freezing_temperature
    type(lcm_particle_cell_t), allocatable, save :: cell_particles(:,:,:)
@@ -891,8 +889,8 @@ contains
       call set_particle_position(i, j, k, seed_id, particle)
       particle%w_sedi = 0.0_real64
       particle%temperature = cell_absolute_temperature(i, j, k, &
-                                                       cell_tabs_lcm(i, j, k))
-      particle%qv = host_fields%qv%values(i,j,k)
+                                                       tabs_LCM(i,j,k))
+      particle%qv = qv_LCM(i,j,k)
    end subroutine init_particle_properties
 
    subroutine set_particle_position(i, j, k, seed_id, particle)
@@ -1397,8 +1395,8 @@ contains
       real(real64) :: r_aero
       real(real64) :: ss_gb
 
-      cell_qv = host_fields%qv%values(i,j,k)
-      cell_temperature = cell_tabs_lcm(i, j, k)
+      cell_qv = qv_LCM(i,j,k)
+      cell_temperature = tabs_LCM(i,j,k)
 
       ! Port of SAM-LCM micro_init_particles' five-iteration equilibrium
       ! initialization. The adjusted cell qv/T are local here because attached

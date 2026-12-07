@@ -11,6 +11,7 @@ module lcm_host_interface
    use lcm_advance_mod, only: lcm_advance
    use lcm_host_fields, only: host_fields, lcm_set_field
    use lcm_microphysics_state, only: lcm_set_thermodynamic_history
+   use lcm_coupling, only: lcm_get_thermodynamic_fields
 
    use lcm_sgs_mixing, only: lcm_set_lem_environment
    implicit none
@@ -36,5 +37,6 @@ module lcm_host_interface
    public :: host_fields
    public :: lcm_set_field
    public :: lcm_set_thermodynamic_history
+   public :: lcm_get_thermodynamic_fields
 
 end module lcm_host_interface

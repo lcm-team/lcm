@@ -4,7 +4,7 @@ module lcm_advance_mod
    use lcm_config_state, only: config_is_set, config_state
    use lcm_diffusional_growth, only: lcm_apply_diffusional_growth
    use lcm_grid_state, only: grid_state
-   use lcm_microphysics_state, only: lcm_prepare_microphysics_fields
+   use lcm_coupling, only: lcm_couple_from_host
    use lcm_exchange_directions, only: lcm_exchange_x_phase, &
                                       lcm_exchange_y_phase
    use lcm_initialization_state, only: lcm_is_initialized
@@ -43,7 +43,7 @@ contains
    subroutine run_lcm_advance_sequence(time_step)
       real(real64), intent(in) :: time_step
 
-      call lcm_prepare_microphysics_fields()
+      call lcm_couple_from_host()
       call advance_lcm_particles(time_step)
       call apply_lcm_particle_boundaries()
       call prepare_lcm_particle_migration()
@@ -51,7 +51,6 @@ contains
       call lcm_apply_particle_sources(time_step, current_lcm_step)
       if(config_state%switch_lem_micro)call lcm_apply_sgs_mixing(time_step)
       call apply_lcm_microphysics(time_step)
-      call prepare_lcm_feedback()
    end subroutine run_lcm_advance_sequence
 
    subroutine initialize_lcm_step_counter()
@@ -111,9 +110,5 @@ contains
       call lcm_exchange_particle_phase(lcm_exchange_x_phase)
       call lcm_exchange_particle_phase(lcm_exchange_y_phase)
    end subroutine exchange_lcm_particles
-
-   subroutine prepare_lcm_feedback()
-      ! Future feedback/tendency preparation step for the host model.
-   end subroutine prepare_lcm_feedback
 
 end module lcm_advance_mod

@@ -51,6 +51,7 @@ set(LCM_CORE_SOURCES
   "${LCM_SOURCE_DIR}/lcm_particle_mpi_transport.f90"
   "${LCM_SOURCE_DIR}/lcm_host_fields.f90"
   "${LCM_SOURCE_DIR}/lcm_microphysics_state.f90"
+  "${LCM_SOURCE_DIR}/lcm_coupling.f90"
   "${LCM_SOURCE_DIR}/lcm_random.f90"
   "${LCM_SOURCE_DIR}/lcm_particle_location.f90"
   "${LCM_SOURCE_DIR}/lcm_velocity_interpolation.f90"

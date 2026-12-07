@@ -9,8 +9,8 @@ module lcm_particle_source
    use lcm_config_state, only: config_state
    use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
-   use lcm_particle_state, only: cell_particles, cell_absolute_temperature, &
-                                cell_tabs_lcm, ice_freezing_temperature, &
+   use lcm_microphysics_state, only: tabs_LCM, qv_LCM, qsatw_liquid, cell_absolute_temperature
+   use lcm_particle_state, only: cell_particles, ice_freezing_temperature, &
                                 inverse_error_function_approx, lcm_add_particle, &
                                 lcm_next_particle_id, particle_random_seed_id, &
                                 set_particle_position
@@ -574,8 +574,8 @@ contains
 
       real(real64) :: qsat
 
-      qsat = qsatw(cell_tabs_lcm(i, j, k), host_fields%pressure%values(1,1,k))
-      ss_gb = (host_fields%qv%values(i,j,k) - qsat) / qsat
+      qsat = qsatw_liquid(tabs_LCM(i,j,k), host_fields%pressure%values(1,1,k))
+      ss_gb = (qv_LCM(i,j,k) - qsat) / qsat
       ss_gb = min(ss_gb, -0.01_real64)
    end function source_cell_supersaturation
 
@@ -637,7 +637,7 @@ contains
          particle%mass_water = real(weight, real64) * 4.0_real64 / 3.0_real64 * &
                                pi * rho_liq * &
                                max(source_equilibrium_radius(ss_gb, &
-                                     cell_tabs_lcm(i, j, k), r_aero, &
+                                     tabs_LCM(i,j,k), r_aero, &
                                      particle%mass_aero, weight), r_aero)**3
       else if (trim(config_state%type_source) == "seawater") then
          particle%mass_water = real(weight, real64) * 4.0_real64 / 3.0_real64 * &
@@ -653,10 +653,10 @@ contains
       particle%aerosol_portions = 0.0_real64
       particle%aerosol_portions(1) = 1.0_real64
       particle%temperature = cell_absolute_temperature(i, j, k, &
-                                                       cell_tabs_lcm(i, j, k))
-      particle%qv = host_fields%qv%values(i,j,k)
-      particle%eta = host_fields%qv%values(i,j,k) - &
-                     qsatw(cell_tabs_lcm(i, j, k), &
+                                                       tabs_LCM(i,j,k))
+      particle%qv = qv_LCM(i,j,k)
+      particle%eta = qv_LCM(i,j,k) - &
+                     qsatw_liquid(tabs_LCM(i,j,k), &
                                   host_fields%pressure%values(1,1,k))
       particle%particle_type = liquid_no_in
       particle%in_surface_area = 0.0_real64
