@@ -33,6 +33,7 @@ module lcm_diffusional_growth
    private
 
    public :: lcm_apply_diffusional_growth
+   public :: get_growth_coefficients
 
 contains
 
