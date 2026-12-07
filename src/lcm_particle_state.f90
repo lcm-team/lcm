@@ -7,13 +7,12 @@
 !! the existing particles.
 module lcm_particle_state
    use iso_fortran_env, only: int64, real64
-   use lcm_microphysics_state, only: tabs_LCM, qv_LCM, cell_absolute_temperature, &
-                                    qsatw_liquid
+   use lcm_microphysics_state, only: tabs_LCM, qv_LCM, qsatw_liquid
    use lcm_config_state, only: config_state
    use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
    use lcm_parameters, only: fac_cond, molecular_weight_water, pi, &
-                             rho_liq, rv, surface_tension_water
+                             rho_liq, rv, surface_tension_water, gravity, specific_heat_dry_air
    use lcm_particle_location, only: lcm_locate_particle_cell
    use lcm_exchange_directions, only: lcm_exchange_direction_from_offset, &
                                       lcm_exchange_direction_for_phase, &
@@ -888,8 +887,8 @@ contains
       seed_id = particle_random_seed_id()
       call set_particle_position(i, j, k, seed_id, particle)
       particle%w_sedi = 0.0_real64
-      particle%temperature = cell_absolute_temperature(i, j, k, &
-                                                       tabs_LCM(i,j,k))
+      particle%temperature = tabs_LCM(i,j,k) + &
+         gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
       particle%qv = qv_LCM(i,j,k)
    end subroutine init_particle_properties
 
@@ -1425,7 +1424,7 @@ contains
 
       do n = 1, cell_particles(i,j,k)%count
          cell_particles(i,j,k)%particles(n)%temperature = &
-            cell_absolute_temperature(i, j, k, cell_temperature)
+            cell_temperature + gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
          cell_particles(i,j,k)%particles(n)%qv = cell_qv
          cell_particles(i,j,k)%particles(n)%eta = &
             cell_qv - qsatw(cell_temperature, host_fields%pressure%values(1,1,k))

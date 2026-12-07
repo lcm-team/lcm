@@ -9,13 +9,13 @@ module lcm_particle_source
    use lcm_config_state, only: config_state
    use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
-   use lcm_microphysics_state, only: tabs_LCM, qv_LCM, qsatw_liquid, cell_absolute_temperature
+   use lcm_microphysics_state, only: tabs_LCM, qv_LCM, qsatw_liquid
    use lcm_particle_state, only: cell_particles, ice_freezing_temperature, &
                                 inverse_error_function_approx, lcm_add_particle, &
                                 lcm_next_particle_id, particle_random_seed_id, &
                                 set_particle_position
    use lcm_parameters, only: molecular_weight_water, pi, rho_liq, rv, &
-                             surface_tension_water
+                             surface_tension_water, gravity, specific_heat_dry_air
    use lcm_types, only: lcm_particle_t, liquid_no_in, &
                         liquid_with_in
    use lcm_random, only: randomu
@@ -652,8 +652,8 @@ contains
 
       particle%aerosol_portions = 0.0_real64
       particle%aerosol_portions(1) = 1.0_real64
-      particle%temperature = cell_absolute_temperature(i, j, k, &
-                                                       tabs_LCM(i,j,k))
+      particle%temperature = tabs_LCM(i,j,k) + &
+         gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
       particle%qv = qv_LCM(i,j,k)
       particle%eta = qv_LCM(i,j,k) - &
                      qsatw_liquid(tabs_LCM(i,j,k), &

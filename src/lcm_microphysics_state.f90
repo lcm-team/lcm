@@ -8,7 +8,7 @@ module lcm_microphysics_state
    use iso_fortran_env, only: real64
    use lcm_config_state, only: config_state
    use lcm_grid_state, only: grid_state
-   use lcm_parameters, only: epsv, gravity, specific_heat_dry_air
+   use lcm_parameters, only: epsv
 
    implicit none
    private
@@ -24,7 +24,7 @@ module lcm_microphysics_state
    public :: aggregation_mass, agg_prof
    public :: shattering_number, ds_prof
    public :: tabs_LCM, qv_LCM, absolute_supersaturation, relative_supersaturation, last_temperature
-   public :: cell_absolute_temperature, qsatw_liquid, esatw_liquid
+   public :: qsatw_liquid, esatw_liquid
 
    real(real64), allocatable :: transported_temperature(:,:,:)
    real(real64), allocatable :: transported_pressure(:,:,:)
@@ -152,21 +152,6 @@ contains
       activation_weight(i,j,k) = activation_weight(i,j,k) + activation
       deactivation_weight(i,j,k) = deactivation_weight(i,j,k) + deactivation
    end subroutine lcm_add_condensation_diagnostics
-
-   real(real64) function cell_absolute_temperature(i, j, k, tabs_lcm) result(temperature)
-      integer, intent(in) :: i
-      integer, intent(in) :: j
-      integer, intent(in) :: k
-      real(real64), intent(in) :: tabs_lcm
-
-      temperature = tabs_lcm + cell_gamaz(k)
-   end function cell_absolute_temperature
-
-   real(real64) function cell_gamaz(k) result(gamaz)
-      integer, intent(in) :: k
-
-      gamaz = gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
-   end function cell_gamaz
 
    real(real64) function qsatw_liquid(temperature, pressure) result(qsatw)
       real(real64), intent(in) :: temperature
