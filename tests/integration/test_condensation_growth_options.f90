@@ -1,7 +1,7 @@
 program test_condensation_growth_options
    use iso_fortran_env, only: int64, real64
    use lcm_diffusional_growth, only: lcm_apply_diffusional_growth
-   use lcm_host_interface, only: lcm_set_thermodynamic_history, lcm_get_thermodynamic_fields
+   use lcm_host_interface, only: lcm_set_thermodynamic_history, lcm_couple_to_host
    use lcm_microphysics_state, only: lcm_get_cell_mean_history, qsatw_liquid, &
       tabs_LCM, qv_LCM, absolute_supersaturation, relative_supersaturation, last_temperature
    use lcm_grid_state, only: grid_state
@@ -143,7 +143,7 @@ contains
       ! The public host output returns the accumulated process results, not the inputs.
       gamaz = gravity / specific_heat_dry_air * minimal_host_z_center(1)
       call lcm_get_cell_mean_history(1,1,1,saved_history(1),saved_history(2),saved_history(3))
-      call lcm_get_thermodynamic_fields(returned_energy,returned_vapor)
+      call lcm_couple_to_host(returned_energy,returned_vapor)
       call assert_close(returned_energy(1,1,1),tabs_LCM(1,1,1)+gamaz,'host receives updated static energy')
       call assert_close(returned_vapor(1,1,1),qv_LCM(1,1,1),'host receives updated vapor')
       returned_energy = 0.0_real64
@@ -153,7 +153,7 @@ contains
       call lcm_couple_from_host()
       call lcm_get_cell_mean_history(1,1,1,current_history(1),current_history(2),current_history(3))
       call assert_true(all(current_history==saved_history),'coupling does not overwrite transported history')
-      call lcm_get_thermodynamic_fields(returned_energy,returned_vapor)
+      call lcm_couple_to_host(returned_energy,returned_vapor)
       call assert_true(all(abs(returned_energy-minimal_host_static_energy)<1.0e-12_real64), &
                        'static energy round trip across every cell and level')
       call assert_true(all(returned_vapor==minimal_host_qv),'vapor round trip across every cell and level')

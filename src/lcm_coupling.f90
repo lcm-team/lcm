@@ -9,7 +9,7 @@ module lcm_coupling
 
    implicit none
    private
-   public :: lcm_couple_from_host, lcm_get_thermodynamic_fields
+   public :: lcm_couple_from_host, lcm_couple_to_host
 
 contains
 
@@ -35,7 +35,7 @@ contains
 
    !> Copy current dry static energy [K] and vapor [kg/kg] into host-owned arrays.
    !! Call after lcm_advance; both outputs use the same units as the host inputs.
-   subroutine lcm_get_thermodynamic_fields(static_energy, qv)
+   subroutine lcm_couple_to_host(static_energy, qv)
       real(real64), intent(out) :: static_energy(:,:,:), qv(:,:,:)
       integer :: k
       real(real64) :: gamaz
@@ -50,6 +50,6 @@ contains
          static_energy(:,:,k) = tabs_LCM(:,:,k) + gamaz
       enddo
       qv(:,:,:) = qv_LCM
-   end subroutine lcm_get_thermodynamic_fields
+   end subroutine lcm_couple_to_host
 
 end module lcm_coupling
