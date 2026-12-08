@@ -35,6 +35,7 @@ else()
 endif()
 
 set(LCM_CORE_SOURCES
+  "${LCM_SOURCE_DIR}/lcm_saturation.f90"
   "${LCM_SOURCE_DIR}/lcm_parameters.f90"
   "${LCM_SOURCE_DIR}/lcm_types.f90"
   "${LCM_SOURCE_DIR}/lcm_particle_mpi_messages.f90"
@@ -827,3 +828,14 @@ target_link_libraries(test_minimal_les_host_outgoing_particles PRIVATE lcm_minim
 target_link_libraries(test_minimal_les_host_top_particle_boundary PRIVATE lcm_minimal_host_fixture)
 target_link_libraries(test_minimal_les_host_bottom_particle_boundary PRIVATE lcm_minimal_host_fixture)
 target_link_libraries(test_lem_sgs_mixing PRIVATE lcm_minimal_host_fixture)
+
+add_executable(test_saturation tests/unit/test_saturation.f90)
+target_link_libraries(test_saturation PRIVATE lcm)
+add_test(NAME sam_saturation_reference COMMAND test_saturation
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/sam_saturation_reference.csv")
+
+add_executable(test_condensation_sam_thermodynamics
+  tests/integration/test_condensation_sam_thermodynamics.f90)
+target_link_libraries(test_condensation_sam_thermodynamics PRIVATE lcm lcm_minimal_host_fixture)
+add_test(NAME condensation_sam_thermodynamics COMMAND test_condensation_sam_thermodynamics
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/condensation_sam_thermodynamics.csv")

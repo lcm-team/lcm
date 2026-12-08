@@ -13,12 +13,13 @@ module lcm_particle_source
                                 cell_tabs_lcm, ice_freezing_temperature, &
                                 inverse_error_function_approx, lcm_add_particle, &
                                 lcm_next_particle_id, particle_random_seed_id, &
-                                qsatw_liquid, set_particle_position
+                                set_particle_position
    use lcm_parameters, only: molecular_weight_water, pi, rho_liq, rv, &
                              surface_tension_water
    use lcm_types, only: lcm_particle_t, liquid_no_in, &
                         liquid_with_in
    use lcm_random, only: randomu
+   use lcm_saturation, only: qsatw
 
    implicit none
 
@@ -573,7 +574,7 @@ contains
 
       real(real64) :: qsat
 
-      qsat = qsatw_liquid(cell_tabs_lcm(i, j, k), host_fields%pressure%values(1,1,k))
+      qsat = qsatw(cell_tabs_lcm(i, j, k), host_fields%pressure%values(1,1,k))
       ss_gb = (host_fields%qv%values(i,j,k) - qsat) / qsat
       ss_gb = min(ss_gb, -0.01_real64)
    end function source_cell_supersaturation
@@ -655,7 +656,7 @@ contains
                                                        cell_tabs_lcm(i, j, k))
       particle%qv = host_fields%qv%values(i,j,k)
       particle%eta = host_fields%qv%values(i,j,k) - &
-                     qsatw_liquid(cell_tabs_lcm(i, j, k), &
+                     qsatw(cell_tabs_lcm(i, j, k), &
                                   host_fields%pressure%values(1,1,k))
       particle%particle_type = liquid_no_in
       particle%in_surface_area = 0.0_real64
@@ -743,7 +744,6 @@ contains
       particle%in_surface_area(in_type) = real(weight, real64) * sfc_in
       particle%freezing_temperature = ice_freezing_temperature(in_type, sfc_in, seed_id)
    end subroutine set_source_in_state
-
 
    real(real64) function source_bfactor_coefficient(i_mode) result(coefficient)
       integer, intent(in) :: i_mode

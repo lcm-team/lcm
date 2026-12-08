@@ -24,10 +24,11 @@ module lcm_diffusional_growth
       lcm_add_condensation_diagnostics
    use lcm_particle_state, only: cell_particles, &
                                  particle_aerosol_radius, particle_bfactor, &
-                                 cell_tabs_lcm, qsatw_liquid, esatw_liquid
+                                 cell_tabs_lcm
    use lcm_lem, only: lcm_lem_growth_context_t, &
                       lcm_lem_particle_supersaturation, &
                       lcm_lem_apply_growth_feedback
+   use lcm_saturation, only: qsatw, esatw, dtqsatw
 
    implicit none
    private
@@ -96,14 +97,14 @@ contains
       call get_growth_coefficients(temperature, pressure, thermal_conductivity, &
                                    vapor_diffusivity)
 
-      qsatw_pre = qsatw_liquid(temperature, pressure)
-      esatw_pre = esatw_liquid(temperature)
+      qsatw_pre = qsatw(temperature, pressure)
+      esatw_pre = esatw(temperature)
       c_liq_pre = 1.0_real64 / &
          (rv * temperature / (esatw_pre * vapor_diffusivity) + &
           (latent_heat_condensation / (rv * temperature) - 1.0_real64) * &
           latent_heat_condensation / (thermal_conductivity * temperature))
       a_liq_pre = 1.0_real64 + &
-         dtqsatw_sam(temperature, pressure) * &
+         dtqsatw(temperature, pressure) * &
          latent_heat_condensation / specific_heat_dry_air
       if (config_state%switch_koehler_micro) then
          alpha_factor = 2.0_real64 * surface_tension_water / &
@@ -164,8 +165,8 @@ contains
          pre_liq = a_liq_pre * 4.0_real64 * pi * c_liq_pre / &
                    (qsatw_pre * dry_air_density * cell_volume)
          tau = 1.0_real64 / (pre_liq * dsd_liq)
-         eta_dyn = host_fields%qv%values(i,j,k) - qsatw_liquid(temperature, pressure)
-         eta_last = previous_qv - qsatw_liquid(previous_temperature, previous_pressure)
+         eta_dyn = host_fields%qv%values(i,j,k) - qsatw(temperature, pressure)
+         eta_last = previous_qv - qsatw(previous_temperature, previous_pressure)
          forcing = (eta_dyn - eta_last) / time_step
          mean_absolute_supersaturation = mean_supersaturation( &
             eta_last, forcing, tau, time_step)
@@ -445,14 +446,6 @@ contains
             101325.0_real64 / pressure
       endif
    end subroutine get_growth_coefficients
-
-   real(real64) function dtqsatw_sam(temperature, pressure) result(value)
-      real(real64), intent(in) :: temperature, pressure
-
-      value = (qsatw_liquid(temperature + 0.01_real64, pressure) - &
-               qsatw_liquid(temperature - 0.01_real64, pressure)) / 0.02_real64
-   end function dtqsatw_sam
-
 
    subroutine require_liquid_particle(particle)
       type(lcm_particle_t), intent(in) :: particle

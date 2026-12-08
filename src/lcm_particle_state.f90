@@ -10,7 +10,7 @@ module lcm_particle_state
    use lcm_config_state, only: config_state
    use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
-   use lcm_parameters, only: epsv, fac_cond, gravity, molecular_weight_water, pi, &
+   use lcm_parameters, only: fac_cond, gravity, molecular_weight_water, pi, &
                              rho_liq, rv, specific_heat_dry_air, surface_tension_water
    use lcm_particle_location, only: lcm_locate_particle_cell
    use lcm_exchange_directions, only: lcm_exchange_direction_from_offset, &
@@ -42,6 +42,7 @@ module lcm_particle_state
    use lcm_user, only: lcm_user_init_particles
    use lcm_velocity_interpolation, only: lcm_interpolate_particle_velocity
    use lcm_random, only: randomu
+   use lcm_saturation, only: qsatw
 
    implicit none
 
@@ -71,8 +72,6 @@ module lcm_particle_state
    public :: particle_random_seed_id
    public :: cell_tabs_lcm
    public :: cell_absolute_temperature
-   public :: qsatw_liquid
-   public :: esatw_liquid
    public :: inverse_error_function_approx
    public :: ice_freezing_temperature
    type(lcm_particle_cell_t), allocatable, save :: cell_particles(:,:,:)
@@ -97,7 +96,6 @@ module lcm_particle_state
    integer, parameter :: n_inv_cdf = 50000000
 
 contains
-
 
    subroutine lcm_allocate_particle_cells(initial_capacity_per_cell, &
                                           initial_capacity_vertical_levels)
@@ -1403,7 +1401,7 @@ contains
       ! initialization. The adjusted cell qv/T are local here because attached
       ! host fields are read-only in standalone LCM initialization.
       do nn = 1, 5
-         qsat = qsatw_liquid(cell_temperature, host_fields%pressure%values(1,1,k))
+         qsat = qsatw(cell_temperature, host_fields%pressure%values(1,1,k))
          ss_gb = (cell_qv - qsat) / qsat
          ss_gb = min(ss_gb, -0.01_real64)
 
@@ -1429,7 +1427,7 @@ contains
             cell_absolute_temperature(i, j, k, cell_temperature)
          cell_particles(i,j,k)%particles(n)%qv = cell_qv
          cell_particles(i,j,k)%particles(n)%eta = &
-            cell_qv - qsatw_liquid(cell_temperature, host_fields%pressure%values(1,1,k))
+            cell_qv - qsatw(cell_temperature, host_fields%pressure%values(1,1,k))
          cell_particles(i,j,k)%particles(n)%n_monomer = 1_int64
       enddo
    end subroutine initialize_equilibrium_liquid_state
@@ -1561,24 +1559,6 @@ contains
          real(config_state%molecular_weight_aero(i_mode), real64) * &
          molecular_weight_water / (rho_liq * 4.0_real64 * pi / 3.0_real64)
    end function bfactor_coefficient
-
-   real(real64) function qsatw_liquid(temperature, pressure) result(qsatw)
-      real(real64), intent(in) :: temperature
-      real(real64), intent(in) :: pressure
-
-      real(real64) :: e
-
-      e = esatw_liquid(temperature)
-      qsatw = epsv * e / max(pressure - e, 1.0_real64)
-   end function qsatw_liquid
-
-   real(real64) function esatw_liquid(temperature) result(esatw)
-      real(real64), intent(in) :: temperature
-
-      esatw = 610.94_real64 * &
-         exp(17.625_real64 * (temperature - 273.15_real64) / &
-             max(temperature - 30.11_real64, 1.0_real64))
-   end function esatw_liquid
 
    subroutine ice_type_probabilities(in_typeprobs)
       real(real64), intent(out) :: in_typeprobs(4)
