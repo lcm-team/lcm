@@ -1,4 +1,4 @@
-!> Port of SAM micro_coll.f90 lines 1-3568, retaining SAM names and layout.
+!> Port of SAM micro_coll.f90 lines 1-3667, retaining SAM names and layout.
 !! Reference commit: d19664a04378bd35552f529326369fc45b297495
 !! Helper bodies will follow micro_collision in the same order as SAM.
 !! Incomplete source port: not included in the build or called by lcm_advance.
@@ -706,7 +706,6 @@ CONTAINS
                              CKE, St, Sc, DelSSig, W1, W2, ET, Ecoal, x_rand, & !Parameters for determining likelihood of coalescence vs breakup
                              rmin, rmax, Ds, Dl, Vs, Vl, ecoal_s, &
                              ecoal_ll, sf_dmin, sf_dmax
-    REAL(real64), EXTERNAL       ::  ecoal_seifert
     INTEGER              ::  half_n_particles, pcount
     INTEGER, INTENT(IN)  ::  m, n, i, j, k, n_particles
     REAL(real64), INTENT(IN) :: time_step
@@ -3478,5 +3477,107 @@ END SUBROUTINE update_icebreak_sullivan
     RETURN
 
  END FUNCTION E_EM17_columns
+
+ SUBROUTINE coll_energy(Ds, Dl, Vs, Vl, CKE, St, Sc, W1, W2, DelSsig)
+    USE iso_fortran_env, ONLY: real64
+   !Calculate several variables related to particle collision which are used by the breakup calculation routine
+   !The definition and calculation of these variables comes from Low and List, 1982:
+   !Collision, Coalescence and Breakup of Raindrops. Parts I and II (referred to below as LL82)
+   USE lcm_parameters, ONLY: pi
+   USE lcm_parameters, ONLY: rho_liq
+   IMPLICIT NONE
+   REAL(real64), INTENT(IN) :: Ds, Dl, Vs, Vl
+   REAL(real64), INTENT(OUT) :: CKE, St, Sc, W1, W2, DelSsig
+   REAL(real64)              :: sigma = 0.0728_real64 !Water surface tension, J/m^2
+   !Ds is the small particle diameter, in m
+   !Dl is the large particle diameter, in m
+   !Vs is the small particle terminal velocity, in m/s
+   !Vl is the large particle terminal velocity, in m/s
+   !CKE is the collision kinetic energy, in J - Eq. 3.1 in LL82 Part I
+   !St is the total surface energy of the two particles - Eq. 4.2 in LL82 Part I
+   !Sc is the coalesced surface energy of the two particles - Eq. 4.3 in LL82 Part I
+   !W1 is the Weber number, the ratio of collision kinetic energy to the coalesced surface energy (unitless) - Eq. 4.33 in LL82 Part II
+   !W2 is an alternative Weber number, instead being the ratio of collision kinetic energy to
+   !the total surface energy (of the two separate particles) - Eq. 4.42 in LL82 Part II
+   !DelSsig is the difference between the Total surface energy and the Coalesced surface energy - Eq. 4.1 in LL82 Part I
+   !Sigma is the water surface tension constant of 7.82 * 10**(-2) J/m^2 - LL82 Part I
+   !Consider using a temperature-dependent sigma here instead - B. Ascher 30.05.2025
+
+   CKE = (pi*rho_liq / 12) * (Ds**3 * Dl**3) / (Ds**3 + Dl**3)* (Vl - Vs)**2
+   St = pi * sigma * (Ds**2 + Dl**2)
+   Sc = pi * sigma * (Ds**3 + Dl**3)**(2._real64/3._real64)
+   DelSsig = St - Sc
+   W1 = CKE / Sc
+   W2 = CKE / St
+
+ END SUBROUTINE coll_energy
+
+ REAL(real64) FUNCTION ecoal_seifert(Ds, Dl, Vs, Vl)
+    USE iso_fortran_env, ONLY: real64
+ !Calculate the coalescence efficiency according to Eq. (1) of Seifert et al. (2005)
+ USE lcm_parameters, ONLY: pi
+ REAL(real64), INTENT(IN) :: Ds, Dl, Vs, Vl
+ REAL(real64), PARAMETER  :: sigma = 76.1_real64-0.155_real64*(293.15_real64-273.15_real64)
+ REAL(real64)             :: N_w, U, gg, p, xx, rs
+   rs = 50._real64*Ds
+   p  = Ds/Dl
+   U = 100._real64*abs(Vs-Vl)
+   N_w = rs * U**2 / sigma
+   gg  = 2**(3._real64/2._real64)/(6._real64*pi) * p**4 * (1._real64+ p) / ((1._real64+p**2)*(1._real64+p**3))
+   xx  = N_w**(0.5_real64) * gg
+   ecoal_seifert = max(0.767_real64 - 10.14_real64 * xx,0.0_real64)
+   RETURN
+ END FUnCTION ecoal_seifert
+
+
+ SUBROUTINE breakup_fractions(Ds, Dl, CKE, St, Sc, W1, W2, DelSsig, Ff, Fs, Fd, Rf, Rs, Rd)
+    USE iso_fortran_env, ONLY: real64
+ !Calculate which fraction of breakups are filament, sheet, or disk breakups as defined in Low and List, 1982 Part I
+ !Also calculate the number of fragments released by each type of breakup
+   IMPLICIT NONE
+   REAL(real64), INTENT(IN) :: Ds, Dl, CKE, St, Sc, W1, W2, DelSsig
+   REAL(real64), INTENT(OUT) :: Ff, Fs, Fd, Rf, Rs, Rd
+   REAL(real64) :: Dlcm, Dscm, Ff1, Ff2, Ds0, astar, bstar
+
+   !Fraction of filament breakups - Eqs 4.40, 4.41 in LL82 Part I
+   IF (CKE .GE. 0.893E-6_real64) THEN
+      Rf = 1.11E-4_real64 * CKE**(-0.654_real64)
+   ELSE
+      Rf = 1.0_real64
+   ENDIF
+
+   !Fraction of sheet breakups - Eqs 4.43, 4.44 in LL82 Part I
+   IF (W2 .ge. 0.86_real64) THEN
+      Rs = 0.685_real64 * (1 - EXP(-1.63_real64 * (W2 - 0.86_real64)))
+   ELSE
+      Rs = 0
+   ENDIF
+
+   !Fraction of disk breakups - Eqs 4.45, 4.46 in LL82 Part I
+   Rd = 1.0_real64 - MIN(Rf + Rs, 1.0_real64)
+
+   !Convert droplet diameters to centimeters for use in fragment number calculations
+   Dlcm = Dl * 100._real64
+   Dscm = Ds * 100._real64
+
+   Ff1 = MAX((-2.25E4_real64*(Dlcm - 0.403_real64)**2 - 37.9_real64)*(Dscm)**2.5_real64 + 9.67_real64*(Dlcm + 0.170_real64)**2 + 4.95_real64, 2.0_real64) !LL82 Part I Eq. 3.3
+   !Number of fragments from a filament collision if the small droplet size is above some critical value
+   astar = 1.02E4_real64
+   bstar = 2.83_real64
+   Ff2 = astar * Dscm**bstar + 2 !LL82 Part I Eq. 3.4
+   !Number of fragments from a filament collision if the small droplet size is below some critical value
+   Ds0 = ((Ff1-2.0_real64)/astar)**(1/bstar) !Find the critical small droplet size - LL82 Part I Eq. 3.5
+
+   IF (Dscm .ge. Ds0) THEN
+      Ff = Ff1
+   ELSE
+      Ff = Ff2
+   ENDIF
+
+   Fs = MAX(5.0_real64*ERF((St - 2.53E-6_real64)/1.85E-6_real64)+6, 2.0_real64) !Number of fragments from a sheet collision - LL82 Part I Eq. 3.7
+
+   Fd = MAX(297.5_real64 + 23.7_real64*LOG(CKE), 2.0_real64) !Number of fragments from a disk collision - LL82 Part I Eq. 3.9
+
+END SUBROUTINE breakup_fractions
 
 END MODULE lcm_collision
