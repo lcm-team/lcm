@@ -1,8 +1,3 @@
-!> Port of SAM micro_coll.f90 lines 1-3796, retaining SAM names and layout.
-!! Reference commit: d19664a04378bd35552f529326369fc45b297495
-!! Helper bodies will follow micro_collision in the same order as SAM.
-!! Incomplete source port: not included in the build or called by lcm_advance.
-!! Caller must skip empty cells, as SAM micro_proc does before micro_collision.
 MODULE lcm_collision
     IMPLICIT NONE
     PRIVATE
