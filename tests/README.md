@@ -6,6 +6,7 @@ The tests are grouped by the behavior they verify.
 
 | Test | Verifies |
 |---|---|
+| `test_condensation_sam_thermodynamics` | Fixed physical humidity inputs and 48 independently evaluated SAM-thermodynamics growth baselines |
 | `test_initial_particle_population` | Initial particle placement and counts |
 | `test_particle_exchange_mpi` | Four-rank diagonal exchange and complete state preservation |
 | `test_particle_exchange_mpi_edge_cases` | Empty exchange, one-sided traffic, ownership, and conservation |
@@ -17,6 +18,7 @@ The tests are grouped by the behavior they verify.
 
 | Test | Verifies |
 |---|---|
+| `test_saturation` | All eight saturation helpers against 39 frozen cases from pinned SAM `SRC/sat.f90`, with pressure adapted from hPa to Pa |
 | `test_particle_cell_ownership`, `test_particle_cell_removal` | Local cell ownership and removal |
 | `test_particle_migration_metadata` | Metadata updates during migration |
 | `test_outgoing_particle_message_packing`, `test_particle_message`, `test_particle_mpi_datatype` | MPI message contents and datatype layout |

@@ -6,13 +6,14 @@ program test_condensation_growth_options
    use lcm_config_state, only: config_state, lcm_set_config
    use lcm_parameters, only: pi, rho_liq, gravity, specific_heat_dry_air
    use lcm_particle_state, only: cell_particles, lcm_add_particle, &
-                                 lcm_reset_particle_cells, qsatw_liquid
+                                 lcm_reset_particle_cells
    use lcm_types, only: lcm_particle_t, liquid_no_in
    use minimal_les_host, only: minimal_host_config, minimal_host_static_energy, &
                                minimal_host_qv, minimal_host_pressure, minimal_host_density, &
                                minimal_host_z_center, setup_minimal_les_host, &
                                minimal_host_nx_local, minimal_host_ny_local, minimal_host_nz, &
                                supply_minimal_host_fields
+   use lcm_saturation, only: qsatw
 
    implicit none
 
@@ -96,7 +97,7 @@ program test_condensation_growth_options
    minimal_host_config%switch_lem_micro = .true.
    call lcm_set_config(minimal_host_config)
    initial_lem_qv = 1.004_real64 * &
-      qsatw_liquid(test_temperature, minimal_host_pressure(1))
+      qsatw(test_temperature, minimal_host_pressure(1))
    initial_lem_temperature = test_temperature
    lem_growth_mass = run_growth_case(0.004_real64, 1000000_int64)
    call assert_true(lem_growth_mass > initial_particle_mass(1000000_int64), &
@@ -108,7 +109,7 @@ program test_condensation_growth_options
                     'LEM condensation should warm the particle')
    call assert_true(abs(cell_particles(1,1,1)%particles(1)%eta - &
                     (cell_particles(1,1,1)%particles(1)%qv - &
-                     qsatw_liquid(cell_particles(1,1,1)%particles(1)%temperature, &
+                     qsatw(cell_particles(1,1,1)%particles(1)%temperature, &
                                   minimal_host_pressure(1)))) < 1.0e-14_real64, &
                     'LEM eta should reflect post-growth vapor and temperature')
    call assert_density_response('LEM')
@@ -123,18 +124,18 @@ contains
       call lcm_set_config(minimal_host_config)
       history_temperature = test_temperature
       history_pressure = minimal_host_pressure(1)
-      history_qv = 1.004_real64 * qsatw_liquid(test_temperature, minimal_host_pressure(1))
+      history_qv = 1.004_real64 * qsatw(test_temperature, minimal_host_pressure(1))
       use_transported_history = .true.
       call lcm_set_thermodynamic_history(history_temperature, history_pressure, history_qv)
       baseline = run_growth_case(0.004_real64)
 
       history_qv(1,1,1) = history_qv(1,1,1) / 1.02_real64
       call lcm_get_cell_mean_history(1,1,1,saved_temperature,saved_pressure,saved_qv)
-      call assert_true(saved_qv == 1.004_real64 * qsatw_liquid(test_temperature, minimal_host_pressure(1)), &
+      call assert_true(saved_qv == 1.004_real64 * qsatw(test_temperature, minimal_host_pressure(1)), &
                        'History remains unchanged until explicitly supplied again')
       call assert_greater(baseline, run_growth_case(0.004_real64), &
                           'Lower transported vapor should reduce non-LEM growth')
-      history_qv = 1.004_real64 * qsatw_liquid(test_temperature, minimal_host_pressure(1))
+      history_qv = 1.004_real64 * qsatw(test_temperature, minimal_host_pressure(1))
       history_pressure(1,1,1) = 0.99_real64 * minimal_host_pressure(1)
       call assert_greater(baseline, run_growth_case(0.004_real64), &
                           'Lower transported pressure should reduce non-LEM growth')
@@ -176,7 +177,7 @@ contains
 
       call lcm_reset_particle_cells()
       minimal_host_qv(1,1,1) = (1.0_real64 + supersaturation_ratio) * &
-         qsatw_liquid(test_temperature, minimal_host_pressure(1))
+         qsatw(test_temperature, minimal_host_pressure(1))
       particle%weight = default_multiplicity
       if (present(multiplicity)) particle%weight = multiplicity
       particle%particle_type = liquid_no_in
@@ -189,7 +190,7 @@ contains
       particle%temperature = test_temperature
       particle%qv = minimal_host_qv(1,1,1)
       particle%eta = particle%qv - &
-         qsatw_liquid(test_temperature, minimal_host_pressure(1))
+         qsatw(test_temperature, minimal_host_pressure(1))
       particle%w_sedi = 0.0_real64
       call lcm_add_particle(1, 1, 1, particle)
 

@@ -8,7 +8,8 @@ module lcm_lem
    use iso_fortran_env, only: real64
    use lcm_types, only: lcm_particle_t
    use lcm_parameters, only: pi, fac_cond, gravity, specific_heat_dry_air
-   use lcm_particle_state, only: qsatw_liquid
+
+   use lcm_saturation, only: qsatw
 
    implicit none
    private
@@ -61,11 +62,11 @@ contains
       tau = 1.0_real64 / (pre_liq * &
          real(particle%weight, real64) * context%radius**2 / &
          (context%radius + context%r0) * context%ventilation)
-      eta_dyn = particle%qv - qsatw_liquid(particle_temperature, context%pressure)
+      eta_dyn = particle%qv - qsatw(particle_temperature, context%pressure)
       forcing = (eta_dyn - particle%eta) / context%time_step
       eta_mean = mean_supersaturation(particle%eta, forcing, tau, context%time_step)
       supersaturation = eta_mean / &
-                        qsatw_liquid(particle_temperature, context%pressure)
+                        qsatw(particle_temperature, context%pressure)
    end function lcm_lem_particle_supersaturation
 
    !> Apply growth feedback to particle-local vapor, heat, and eta.
@@ -84,7 +85,7 @@ contains
       particle_temperature = particle%temperature - &
          particle%z * gravity / specific_heat_dry_air
       particle%eta = particle%qv - &
-         qsatw_liquid(particle_temperature, context%pressure)
+         qsatw(particle_temperature, context%pressure)
    end subroutine lcm_lem_apply_growth_feedback
 
 end module lcm_lem
