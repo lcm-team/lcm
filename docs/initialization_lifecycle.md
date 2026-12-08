@@ -52,6 +52,28 @@ These setters replace the former `lcm_attach_*` APIs; existing host adapters
 must replace attachment at initialization and explicitly send updates each step.
 Units, velocity staggering and physical local-domain shapes are unchanged.
 
+LCM owns its saturation calculations in `lcm_saturation`, shared by initialization,
+condensation, collisions, LEM/SGS and supersaturation feedback. Hosts supply
+atmospheric fields; no saturation callbacks or DALES module imports are required.
+These functions follow `SRC/sat.f90` at SAM commit
+`d19664a04378bd35552f529326369fc45b297495`, using its liquid/ice polynomials,
+low-temperature branches, fitted temperature derivatives and mixing-ratio limiter.
+
+Temperature is K and pressure is Pa at every standalone call site. The pressure
+functions and their derivatives convert SAM's hPa outputs to Pa. Saturation
+mixing ratios use SAM's `0.622*es/max(es,p-es)` relation, in kg vapor/kg dry air.
+Their derivatives preserve SAM's fitted `0.622*dtesat/p` expression; they are not
+finite differences of the mixing-ratio function. Above 273.15 K, the ice pressure
+and its derivative call the same liquid functions, following SAM.
+
+`T_surface` also uses Pa, so the former Pa-to-hPa conversion and factor 100
+are removed together. Its vapor-pressure calculation retains SAM's `rgas/rv`
+constant ratio. LCM's droplet-growth/evaporation solver owns phase changes;
+DALES bulk saturation adjustment must be handled separately by the host coupling.
+The previous exponential liquid approximation has been removed. This change
+makes the saturation functions match the pinned SAM reference; it does not
+establish full numerical equivalence of the entire diffusional-growth solver.
+
 All atmospheric input arrays in LCM use rank-3 storage. Volume fields use
 `(nx,ny,nz)`, with the extra face retained on each staggered velocity axis.
 Vertical profiles (`pressure`, `density`) use `(1,1,nz)`: the third index is

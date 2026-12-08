@@ -6,15 +6,17 @@ program test_condensation_sam_thermodynamics
    use lcm_diffusional_growth, only: lcm_apply_diffusional_growth
    use lcm_host_interface, only: lcm_set_config, lcm_set_thermodynamic_history
    use lcm_saturation, only: qsatw
-   use lcm_parameters, only: pi,rho_liq,gravity,specific_heat_dry_air
+   use lcm_coupling, only: lcm_couple_from_host
+   use lcm_parameters, only: pi,rho_liq,gravity,specific_heat_dry_air,fac_cond
    use lcm_particle_state, only: cell_particles,lcm_add_particle,lcm_reset_particle_cells
    use lcm_types, only: lcm_particle_t,liquid_no_in
+   use lcm_microphysics_state, only: tabs_LCM,qv_LCM
    use minimal_les_host
    implicit none
    integer(int64), parameter :: weight=10000000000000_int64
    type(lcm_particle_t) :: particle
    character(len=512) :: filename,header
-   real(real64) :: t,p,s,r,q,expected_mass,initial_mass,final_mass
+   real(real64) :: t,p,s,r,q,expected_mass,initial_mass,final_mass,change
    real(real64) :: ht(2,2,2),hp(2,2,2),hq(2,2,2)
    integer :: unit,status,koehler,lem,count
 
@@ -42,6 +44,7 @@ program test_condensation_sam_thermodynamics
       ht=t;hp=p;hq=q
       call supply_minimal_host_fields()
       call lcm_set_thermodynamic_history(ht,hp,hq)
+      call lcm_couple_from_host()
       call near(q/qsatw(t,p)-1.0_real64,s,'independent initial supersaturation')
       particle=lcm_particle_t()
       particle%weight=weight
@@ -58,6 +61,10 @@ program test_condensation_sam_thermodynamics
       call lcm_apply_diffusional_growth(0.5_real64,minimal_host_config%nstep_lcm_init+1)
       final_mass=cell_particles(1,1,1)%particles(1)%mass_water/real(weight,real64)
       call near(final_mass,expected_mass,'SAM-thermodynamics growth baseline')
+      change=(final_mass-initial_mass)*real(weight,real64)/ &
+         (minimal_host_dx*minimal_host_dy*minimal_host_dz(1)*minimal_host_density(1))
+      call near(qv_LCM(1,1,1),q-change,'vapor feedback')
+      call near(tabs_LCM(1,1,1),t+fac_cond*change,'thermal feedback')
       count=count+1
    enddo
    close(unit)

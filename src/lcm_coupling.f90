@@ -1,10 +1,11 @@
 !> Host input/output boundary for the shared LCM thermodynamic fields.
 module lcm_coupling
    use iso_fortran_env, only: real64
+   use lcm_saturation, only: qsatw
    use lcm_grid_state, only: grid_state
    use lcm_host_fields, only: host_fields
    use lcm_microphysics_state, only: tabs_LCM, qv_LCM, &
-      absolute_supersaturation, relative_supersaturation, qsatw_liquid
+      absolute_supersaturation, relative_supersaturation
    use lcm_parameters, only: gravity, specific_heat_dry_air
 
    implicit none
@@ -25,7 +26,7 @@ contains
          tabs_LCM(:,:,k) = host_fields%static_energy%values(:,:,k) - gamaz
          do j = 1, size(tabs_LCM,2)
             do i = 1, size(tabs_LCM,1)
-               qsat = qsatw_liquid(tabs_LCM(i,j,k), host_fields%pressure%values(1,1,k))
+               qsat = qsatw(tabs_LCM(i,j,k), host_fields%pressure%values(1,1,k))
                absolute_supersaturation(i,j,k) = qv_LCM(i,j,k) - qsat
                relative_supersaturation(i,j,k) = absolute_supersaturation(i,j,k) / qsat
             enddo

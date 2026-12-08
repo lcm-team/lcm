@@ -1,8 +1,9 @@
 program test_condensation_growth_options
    use iso_fortran_env, only: int64, real64
+   use lcm_saturation, only: qsatw
    use lcm_diffusional_growth, only: lcm_apply_diffusional_growth
    use lcm_host_interface, only: lcm_set_thermodynamic_history, lcm_couple_to_host
-   use lcm_microphysics_state, only: lcm_get_cell_mean_history, qsatw_liquid, &
+   use lcm_microphysics_state, only: lcm_get_cell_mean_history, &
       tabs_LCM, qv_LCM, absolute_supersaturation, relative_supersaturation, last_temperature
    use lcm_grid_state, only: grid_state
    use lcm_coupling, only: lcm_couple_from_host
@@ -17,7 +18,6 @@ program test_condensation_growth_options
                                minimal_host_z_center, setup_minimal_les_host, &
                                minimal_host_nx_local, minimal_host_ny_local, minimal_host_nz, &
                                supply_minimal_host_fields
-   use lcm_saturation, only: qsatw
 
    implicit none
 
@@ -266,9 +266,9 @@ contains
                         'condensation/evaporation changes shared cell vapor')
       call assert_close(last_temperature(1,1,1), tabs_LCM(1,1,1), 'temperature history updated')
       call assert_close(absolute_supersaturation(1,1,1), qv_LCM(1,1,1) - &
-         qsatw_liquid(tabs_LCM(1,1,1),minimal_host_pressure(1)), 'absolute supersaturation updated')
+         qsatw(tabs_LCM(1,1,1),minimal_host_pressure(1)), 'absolute supersaturation updated')
       call assert_close(relative_supersaturation(1,1,1), absolute_supersaturation(1,1,1) / &
-         qsatw_liquid(tabs_LCM(1,1,1),minimal_host_pressure(1)), 'relative supersaturation updated')
+         qsatw(tabs_LCM(1,1,1),minimal_host_pressure(1)), 'relative supersaturation updated')
       call assert_close(host_fields%static_energy%values(1,1,1), minimal_host_static_energy(1,1,1), &
                         'host temperature input is unchanged')
       call assert_close(host_fields%qv%values(1,1,1), minimal_host_qv(1,1,1), 'host vapor input is unchanged')

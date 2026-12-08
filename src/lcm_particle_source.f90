@@ -6,10 +6,11 @@
 !! lcm_particle_state.
 module lcm_particle_source
    use iso_fortran_env, only: int64, real64
+   use lcm_saturation, only: qsatw
    use lcm_config_state, only: config_state
    use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
-   use lcm_microphysics_state, only: tabs_LCM, qv_LCM, qsatw_liquid
+   use lcm_microphysics_state, only: tabs_LCM, qv_LCM
    use lcm_particle_state, only: cell_particles, ice_freezing_temperature, &
                                 inverse_error_function_approx, lcm_add_particle, &
                                 lcm_next_particle_id, particle_random_seed_id, &
@@ -19,7 +20,6 @@ module lcm_particle_source
    use lcm_types, only: lcm_particle_t, liquid_no_in, &
                         liquid_with_in
    use lcm_random, only: randomu
-   use lcm_saturation, only: qsatw
 
    implicit none
 
@@ -574,7 +574,7 @@ contains
 
       real(real64) :: qsat
 
-      qsat = qsatw_liquid(tabs_LCM(i,j,k), host_fields%pressure%values(1,1,k))
+      qsat = qsatw(tabs_LCM(i,j,k), host_fields%pressure%values(1,1,k))
       ss_gb = (qv_LCM(i,j,k) - qsat) / qsat
       ss_gb = min(ss_gb, -0.01_real64)
    end function source_cell_supersaturation
@@ -656,7 +656,7 @@ contains
          gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
       particle%qv = qv_LCM(i,j,k)
       particle%eta = qv_LCM(i,j,k) - &
-                     qsatw_liquid(tabs_LCM(i,j,k), &
+                     qsatw(tabs_LCM(i,j,k), &
                                   host_fields%pressure%values(1,1,k))
       particle%particle_type = liquid_no_in
       particle%in_surface_area = 0.0_real64
@@ -744,6 +744,7 @@ contains
       particle%in_surface_area(in_type) = real(weight, real64) * sfc_in
       particle%freezing_temperature = ice_freezing_temperature(in_type, sfc_in, seed_id)
    end subroutine set_source_in_state
+
 
    real(real64) function source_bfactor_coefficient(i_mode) result(coefficient)
       integer, intent(in) :: i_mode

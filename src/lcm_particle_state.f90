@@ -7,7 +7,8 @@
 !! the existing particles.
 module lcm_particle_state
    use iso_fortran_env, only: int64, real64
-   use lcm_microphysics_state, only: tabs_LCM, qv_LCM, qsatw_liquid
+   use lcm_saturation, only: qsatw
+   use lcm_microphysics_state, only: tabs_LCM, qv_LCM
    use lcm_config_state, only: config_state
    use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
@@ -43,7 +44,6 @@ module lcm_particle_state
    use lcm_user, only: lcm_user_init_particles
    use lcm_velocity_interpolation, only: lcm_interpolate_particle_velocity
    use lcm_random, only: randomu
-   use lcm_saturation, only: qsatw
 
    implicit none
 
@@ -95,6 +95,7 @@ module lcm_particle_state
    integer, parameter :: n_inv_cdf = 50000000
 
 contains
+
 
    subroutine lcm_allocate_particle_cells(initial_capacity_per_cell, &
                                           initial_capacity_vertical_levels)

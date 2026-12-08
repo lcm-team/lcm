@@ -6,6 +6,7 @@
 !! silently skipped when enabled or when ice particles are present.
 module lcm_diffusional_growth
    use iso_fortran_env, only: real64
+   use lcm_saturation, only: qsatw, esatw, dtqsatw
    use lcm_types, only: lcm_particle_cell_t, lcm_particle_t, &
                         liquid_no_in, &
                         liquid_with_in, &
@@ -22,14 +23,12 @@ module lcm_diffusional_growth
    use lcm_microphysics_state, only: lcm_get_cell_mean_history, &
       lcm_reset_condensation_diagnostics, &
       lcm_add_condensation_diagnostics, tabs_LCM, qv_LCM, &
-      absolute_supersaturation, relative_supersaturation, last_temperature, &
-      qsatw_liquid, esatw_liquid
+      absolute_supersaturation, relative_supersaturation, last_temperature
    use lcm_particle_state, only: cell_particles, &
                                  particle_aerosol_radius, particle_bfactor
    use lcm_lem, only: lcm_lem_growth_context_t, &
                       lcm_lem_particle_supersaturation, &
                       lcm_lem_apply_growth_feedback
-   use lcm_saturation, only: qsatw, esatw, dtqsatw
 
    implicit none
    private
@@ -135,10 +134,10 @@ contains
       qv_LCM(i,j,k) = qv_LCM(i,j,k) - dql / (cell_volume * air_density)
       tabs_LCM(i,j,k) = tabs_LCM(i,j,k) + fac_cond * dql / (cell_volume * air_density)
       absolute_supersaturation(i,j,k) = qv_LCM(i,j,k) - &
-         qsatw_liquid(tabs_LCM(i,j,k), pressure)
+         qsatw(tabs_LCM(i,j,k), pressure)
       last_temperature(i,j,k) = tabs_LCM(i,j,k)
       relative_supersaturation(i,j,k) = absolute_supersaturation(i,j,k) / &
-         qsatw_liquid(tabs_LCM(i,j,k), pressure)
+         qsatw(tabs_LCM(i,j,k), pressure)
    end subroutine micro_condensation_cell
 
    !> Apply cell-mean supersaturation depletion and growth for non-LEM mode.
@@ -179,8 +178,8 @@ contains
          pre_liq = a_liq_pre * 4.0_real64 * pi * c_liq_pre / &
                    (qsatw_pre * dry_air_density * cell_volume)
          tau = 1.0_real64 / (pre_liq * dsd_liq)
-         eta_dyn = qv_LCM(i,j,k) - qsatw_liquid(temperature, pressure)
-         eta_last = previous_qv - qsatw_liquid(previous_temperature, previous_pressure)
+         eta_dyn = qv_LCM(i,j,k) - qsatw(temperature, pressure)
+         eta_last = previous_qv - qsatw(previous_temperature, previous_pressure)
          forcing = (eta_dyn - eta_last) / time_step
          mean_absolute_supersaturation = mean_supersaturation( &
             eta_last, forcing, tau, time_step)
