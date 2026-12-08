@@ -1,4 +1,4 @@
-!> Port of SAM micro_coll.f90 lines 1-3667, retaining SAM names and layout.
+!> Port of SAM micro_coll.f90 lines 1-3796, retaining SAM names and layout.
 !! Reference commit: d19664a04378bd35552f529326369fc45b297495
 !! Helper bodies will follow micro_collision in the same order as SAM.
 !! Incomplete source port: not included in the build or called by lcm_advance.
@@ -3579,5 +3579,135 @@ END SUBROUTINE update_icebreak_sullivan
    Fd = MAX(297.5_real64 + 23.7_real64*LOG(CKE), 2.0_real64) !Number of fragments from a disk collision - LL82 Part I Eq. 3.9
 
 END SUBROUTINE breakup_fractions
+
+SUBROUTINE breakup_mcfarquhar(Ds0, Dl0, Vs, Vl, CKE, St, Sc, W1, W2, DelSsig, Ff, Fs, Fd, Rf, Rs, Rd, Mults, Multf, Ms1, Ml1, Mf)
+   USE iso_fortran_env, ONLY: real64
+   USE lcm_particle_state, ONLY: ERFI => inverse_error_function_approx
+   !Calculate weighting factors and masses of the small, large, and new (if necessary) particles based on McFarquhar (2004)
+   !Referred to below as M2004
+   USE lcm_parameters, ONLY: rho_liq
+   USE lcm_random, ONLY: randomu
+   use lcm_parameters, ONLY: pi
+   USE lcm_parallel_state, ONLY: parallel_state
+   IMPLICIT NONE
+   ! INTEGER, INTENT(IN) :: sind, lind !sind are small, large particle indices, respectively. May be unnecessary in this function
+   REAL(real64), INTENT(IN)    :: Ds0, Dl0, Vs, Vl, CKE, St, Sc, W1, W2, DelSsig, Ff, Fs, Fd, Rf, Rs, Rd
+   INTEGER(KIND=8), INTENT(OUT):: Mults, Multf
+   REAL(real64), INTENT(OUT)   :: Ms1, Ml1, Mf
+   REAL(real64)                :: Dscm, Dlcm, Ds, Dl, Df,          &
+                          Multl, Dscm_new, Dlcm_new, Dfcm, &
+                          mulnf, sigmalnf, hlnf,           &
+                          mulns, sigmalns, hlns,           &
+                          mulnd, sigmalnd, hlnd,           &
+                          musf, sigmasf, hsf,              &
+                          muls, sigmals, hls,              &
+                          muld, sigmald, hld,              &
+                          Dcoal3
+   REAL(real64)                :: x_rand
+   INTEGER             :: nancheckcount
+
+   !First, figure out which type of collision we're dealing with
+      Ds = Ds0
+      Dl = Dl0
+
+      Dscm = Ds * 100._real64 !Droplet diameter needs to be in centimeters, because M2004 uses cm
+      Dlcm = Dl * 100._real64 !Ditto
+
+      ! CALL coll_energy(Ds, Dl, Vs, Vl, CKE, St, Sc, W1, W2, DelSsig)
+      ! CALL breakup_fractions(Ds, Dl, CKE, St, Sc, W1, W2, DelSsig, Ff, Fs, Fd, Rf, Rs, Rd)
+      nancheckcount = 0
+      IF (randomu(parallel_state%parallel%rank+1) .LE. Rf) THEN !Do filament collisions
+         mulnf = -3.884_real64 + 1.15_real64*(1 - EXP(-6.60E6_real64*DelSsig)) !M2004 Eq. 17
+         sigmalnf = 0.478_real64 - 0.105_real64*(W1 -1.546_real64)**2 !M2004 Eq. 18
+         sigmalnf = MAX(sigmalnf, 0.186_real64)
+         !Actually, we don't need to calculate Hln, do we, since we already have Ff, Fs, Fd?
+         musf = Dscm !M2004 Eq. 19
+         Hsf = 54.1_real64*W1**(-0.851_real64) + 10.4_real64 !M2004 Eq. 20
+         sigmasf = 1.0_real64/(sqrt(2._real64*pi)*Hsf) !M2004 Eq. 11
+
+         Dlcm_new = -1.0_real64
+         DO WHILE(Dlcm_new .LE. 0.0_real64)
+            x_rand = randomu(parallel_state%parallel%rank+1)
+            Dfcm = EXP((sqrt(2.0_real64)*sigmalnf)*MIN( MAX( ERFI( 2.0_real64 * x_rand - 1.0_real64 ), -2.0_real64 ), 2.0_real64 )+mulnf)
+            nancheckcount = nancheckcount + 1
+            IF (nancheckcount .GT. 10) Dfcm = Dfcm * 0.9_real64**(nancheckcount-10)
+            !After 10 iterations, begin artificially reducing fragment size so that we have a nonzero large droplet size
+            x_rand = randomu(parallel_state%parallel%rank+1)
+            Dscm_new = (sqrt(2.0_real64)*sigmasf)*MIN( MAX( ERFI( 2.0_real64 * x_rand - 1.0_real64 ), -2.0_real64 ), 2.0_real64 )+musf
+            Dcoal3 = (Dscm**3 + Dlcm**3)
+            Dlcm_new = (Dcoal3 - MIN(Dfcm**3*(INT(Ff-2.0_real64)) + Dscm_new**3, Dcoal3))**(1.0_real64/3.0_real64)
+         END DO
+
+         Mults = 1
+         Multl = 1 !Do we even need to keep track of this? Maybe not. Multl is always 1
+         Multf = INT(Ff-2.0_real64)
+
+
+
+         !At the end of the filament collison, have 3 superdroplets
+         !1. The only slightly changed large droplets - same number as were involved in collision
+         !2. The slightly changed small droplets - same number as were involved in collision
+         !3. The fragments - some number of droplets probably between 2 and 10
+         !So, if we want to return the large droplets to their original superdroplet, there shouldn't be a change in multiplicity
+         !compared to before the collision. We'll just need to adjust the mass (mean radius) of those droplets slightly. Ditto
+         !for the small droplets
+         !For the filaments, though, we should see if we can find particles within the gridbox with similar masses
+         !However, Fabian noted that, while this approach is probably better for droplet size distributions, it's bad for
+         !Aerosol, and we might be better served following De Jong et al. (2023)'s approach, where they combined all fragments
+         !together into a single superparticle with an average radius. This approach overestimates the fragment sizes, but is better
+         !for aerosol conservation. Might be best for now to set a user-controlled flag which determines which method to use.
+         !'B.Ascher 02.06.2025
+
+      ELSEIF (randomu(parallel_state%parallel%rank+1) .LE. Rs) THEN !Do sheet collisions
+         mulns = -3.65_real64 + 0.51_real64*W1
+         sigmalns = 0.279_real64 + 1.91E4_real64*CKE
+         !sigmals = -0.00612 + 8.65E-4*(Dlcm/Dscm) + 3.84E4*DelSsig !This actually doesn't matter, since we're
+         !Going to just consider the large droplet mass as "whatever is left over"
+         Dlcm_new = -1.0_real64
+         DO WHILE(Dlcm_new .LE. 0.0_real64)
+            x_rand = randomu(parallel_state%parallel%rank+1)
+            Dfcm = EXP((sqrt(2.0_real64)*sigmalns)*MIN( MAX( ERFI( 2.0_real64 * x_rand - 1.0_real64 ), -2.0_real64 ), 2.0_real64 )+mulns)
+            nancheckcount = nancheckcount + 1
+            IF (nancheckcount .GT. 10) Dfcm = Dfcm * 0.9_real64**(nancheckcount-10)
+            !After 10 iterations, begin artificially reducing fragment size so that we have a nonzero large droplet size
+            Dcoal3 = (Dscm**3 + Dlcm**3)
+            Dlcm_new = (Dcoal3 - MIN(MAX(INT(Fs-1.0_real64), 1)*Dfcm**3, Dcoal3))**(1._real64/3._real64)
+            Dscm_new = 0.0_real64 !No new small droplets; since we need to output their size, just set it to zero
+         END DO
+
+         Mults = 0 !Small droplet completely destroyed
+         Multf = MAX(INT(Fs-1.0_real64), 1) !Number of fragments is one large drop plus a bunch of small droplets
+         !Need to have at least one 'small' fragment to prevent divide by zero errors
+         Multl = 1
+      ELSE !Do disk collisions
+         mulnd = -2.905_real64 + 1.224_real64 * (Dscm / Dlcm)
+         sigmalnd = 0.0049_real64 + 2.131_real64 * Dlcm - 2.986_real64 * Dscm
+         Dlcm_new = -1.0_real64 !Just consider the large droplet mass as "whatever is left over" from the collision
+         DO WHILE(Dlcm_new .LE. 0.0_real64)
+            x_rand = randomu(parallel_state%parallel%rank+1)
+            Dfcm = EXP((sqrt(2.0_real64)*sigmalnd)*MIN( MAX( ERFI( 2.0_real64 * x_rand - 1.0_real64 ), -2.0_real64 ), 2.0_real64 )+mulnd)
+            nancheckcount = nancheckcount + 1
+            IF (nancheckcount .GT. 10) Dfcm = Dfcm * 0.9_real64**(nancheckcount-10)
+            !After 10 iterations, begin artificially reducing fragment size so that we have a nonzero large droplet size
+            Dcoal3 = (Dscm**3 + Dlcm**3)
+            Dlcm_new = (Dcoal3 - MIN(MAX(INT(Fs-1.0_real64), 1)*Dfcm**3, Dcoal3))**(1._real64/3._real64)
+            Dscm_new = 0.0_real64 !No new small droplets; since we need to output their size, just set it to zero
+         END DO
+
+         Mults = 0 !Small droplet completely destroyed by collision
+         Multf = MAX(INT(Fs-1.0_real64), 1)!Number of fragments is one large drop plus a bunch of small droplets
+         !Need to have at least one 'small' fragment to prevent divide by zero errors
+         Multl = 1
+      ENDIF
+
+      Ds = Dscm_new / 100._real64
+      Dl = Dlcm_new / 100._real64
+      Df = Dfcm / 100._real64
+
+      Ms1 = pi/6._real64 * rho_liq * (Ds)**3
+      Ml1 = pi/6._real64 * rho_liq * (Dl)**3
+      Mf = pi/6._real64 * rho_liq * (Df)**3
+
+   END SUBROUTINE breakup_mcfarquhar
 
 END MODULE lcm_collision
