@@ -25,14 +25,3 @@ The tests are grouped by the behavior they verify.
 | `test_particle_location`, `test_local_subdomain_bounds`, `test_vertical_boundary_bounds` | Location and domain-boundary classification |
 | `test_velocity_interpolation`, `test_particle_radius` | Velocity interpolation and particle radius |
 | `test_parallel_state`, `test_boundary_config`, `test_field_attachment` | Parallel configuration and host-field attachment |
-
-`sam_saturation_reference` checks the shared liquid/ice pressure, mixing-ratio
-and fitted-derivative functions against values generated from pinned SAM
-`SRC/sat.f90`, with hPa-to-Pa adaptation. It covers temperature branches,
-liquid/ice agreement above freezing, pressure units, and SAM's limiter.
-
-`condensation_sam_thermodynamics` checks 48 fixed-input growth cases against
-standalone-solver baselines evaluated with original SAM thermodynamic helpers.
-The input humidity is frozen independently of the helper under test. These
-cases verify thermodynamic wiring and feedback; full original-SAM solver
-comparison remains separate. Reference provenance is in `tests/data/README.md`.
