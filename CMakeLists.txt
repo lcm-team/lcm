@@ -35,8 +35,8 @@ else()
 endif()
 
 set(LCM_CORE_SOURCES
-  "${LCM_SOURCE_DIR}/lcm_saturation.f90"
   "${LCM_SOURCE_DIR}/lcm_parameters.f90"
+  "${LCM_SOURCE_DIR}/lcm_saturation.f90"
   "${LCM_SOURCE_DIR}/lcm_types.f90"
   "${LCM_SOURCE_DIR}/lcm_particle_mpi_messages.f90"
   "${LCM_SOURCE_DIR}/lcm_particle_mpi_datatype.f90"

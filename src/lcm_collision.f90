@@ -2226,13 +2226,14 @@ END SUBROUTINE update_icebreak_sullivan
  SUBROUTINE update_shattering(m,n,i,j,k,nfrag_tot,nfrag_b,nfrag_s)
 
     USE iso_fortran_env, ONLY: real64
+    USE lcm_saturation, ONLY: qsatw
     USE lcm_particle_state, ONLY: cell_particles
     USE lcm_grid_state, ONLY: grid_state
     USE lcm_host_fields, ONLY: host_fields
     USE lcm_parameters, ONLY: pi, rho_ice, fac_fus
     USE lcm_microphysics_state, ONLY: shattering_number, ds_prof, tabs_LCM, qv_LCM, &
                                      absolute_supersaturation, last_temperature, &
-                                     relative_supersaturation, qsatw => qsatw_liquid
+                                     relative_supersaturation
 
     IMPLICIT NONE
 
@@ -2398,13 +2399,14 @@ END SUBROUTINE update_icebreak_sullivan
 
  SUBROUTINE update_d2(m,n,i,j,k,nfrag_tot,nfrag_liq)
    USE iso_fortran_env, ONLY: real64
+   USE lcm_saturation, ONLY: qsatw
    USE lcm_particle_state, ONLY: cell_particles
    USE lcm_grid_state, ONLY: grid_state
    USE lcm_host_fields, ONLY: host_fields
    USE lcm_parameters, ONLY: pi, rho_ice, fac_fus
    USE lcm_microphysics_state, ONLY: d2_number, d2_prof, tabs_LCM, qv_LCM, &
                                     absolute_supersaturation, last_temperature, &
-                                    relative_supersaturation, qsatw => qsatw_liquid
+                                    relative_supersaturation
 
    INTEGER, INTENT(IN) :: m,n,i,j,k,nfrag_tot,nfrag_liq
    REAL(real64)                 ::  Nfrag, dqf, tinymass, fragradius, &
@@ -2595,6 +2597,7 @@ END SUBROUTINE update_icebreak_sullivan
  SUBROUTINE update_riming(n,m,i,j,k,p_crit)
 
     USE iso_fortran_env, ONLY: real64
+    USE lcm_saturation, ONLY: qsatw
     USE lcm_particle_state, ONLY: cell_particles, t_frz => ice_freezing_temperature
     USE lcm_config_state, ONLY: config_state
     USE lcm_grid_state, ONLY: grid_state
@@ -2604,7 +2607,7 @@ END SUBROUTINE update_icebreak_sullivan
     USE lcm_parameters, ONLY: pi, rho_liq, rho_ice, fac_fus, muelq => molecular_viscosity_air
     USE lcm_microphysics_state, ONLY: riming_mass, rime_splinter_number, rim_prof, frz_prof, rs_prof, &
                                      tabs_LCM, qv_LCM, absolute_supersaturation, last_temperature, &
-                                     relative_supersaturation, qsatw => qsatw_liquid
+                                     relative_supersaturation
 
     IMPLICIT NONE
 
@@ -3237,7 +3240,7 @@ END SUBROUTINE update_icebreak_sullivan
 !-- Estimate surface temperature of rimed ice crystal (no gas kinetic effects)
     USE iso_fortran_env, ONLY: real64
     USE lcm_parameters, ONLY: lsub => latent_heat_sublimation, rv, rgas
-    USE lcm_microphysics_state, ONLY: esati
+    USE lcm_saturation, ONLY: esati
 
     IMPLICIT NONE
 
@@ -3246,12 +3249,12 @@ END SUBROUTINE update_icebreak_sullivan
 !
 !-- Get ambient supersaturation with respect to ice
     esati_pre    = esati( T_int )
-    ! Standalone pressure is Pa; SAM esati returns hPa.
-    e_a          = q_int * ( p_int / 100.0_real64 ) / ( q_int + rgas / rv )
+    ! Saturation vapor pressure and ambient pressure are both Pa.
+    e_a          = q_int * p_int / ( q_int + rgas / rv )
     supersat_ice = e_a / esati_pre - 1.0_real64
 !
 !-- Prefactor in diffusional growth equation
-    C_ice_pre  = 1.0_real64 / ( rv * T_int / ( 100.0_real64 * esati_pre * diffelq ) +  &
+    C_ice_pre  = 1.0_real64 / ( rv * T_int / ( esati_pre * diffelq ) +  &
                          ( lsub / ( rv * T_int ) - 1.0_real64 ) * lsub /        &
                          ( therco * T_int )                              &
                       )
