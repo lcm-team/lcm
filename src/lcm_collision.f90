@@ -1,4 +1,4 @@
-!> Port of SAM micro_coll.f90 lines 1-3429, retaining SAM names and layout.
+!> Port of SAM micro_coll.f90 lines 1-3568, retaining SAM names and layout.
 !! Reference commit: d19664a04378bd35552f529326369fc45b297495
 !! Helper bodies will follow micro_collision in the same order as SAM.
 !! Incomplete source port: not included in the build or called by lcm_advance.
@@ -2074,8 +2074,7 @@ END SUBROUTINE update_icebreak_sullivan
     REAL(real64)                 ::  An, Am, KK_agg, wsn, wsm, p_crit_lim, eta, St,    &
                              A_j, A_rime, Ace_j, E_rime, KK_rime, phi_j, r_k,  &
                              v_j, v_k, x_j, x_k, lambda, N_Re, N_St, r_j, C_SC,&
-                             pp,E_BG74, N_Fr, N_Re_columns, E_EM17_plates,     &
-                             E_EM17_columns, Nfrag, dqf, tinymass, mindiff, phi
+                             pp, N_Fr, N_Re_columns, Nfrag, dqf, tinymass, mindiff, phi
     INTEGER              ::  half_n_particles, j_int, k_int, mm, dsmode
     INTEGER, INTENT(IN)  ::  m, n, i, j, k, n_particles
     REAL(real64), INTENT(IN) :: time_step
@@ -2627,7 +2626,7 @@ END SUBROUTINE update_icebreak_sullivan
     REAL(real64) :: rho_apparent, rho_max, rho_min, rho_crit, V_j, V_k, V_max, x_j,    &
             x_k, xrm, xrn, aaxis, caxis, xn, xm, xsn, xsm, dqf,                &
             phi_j, r_k, rho_rime, N_Re, N_St, r_j,           &
-            T_surface_local, v_impact, rho_rime_HP85, sfc_in,      &
+            T_surface_local, v_impact, sfc_in,      &
             minmass, realnfrag, remphi
     REAL(real64), DIMENSION(4) :: xim, xin
     REAL(real64) :: therco_local, diffelq_local
@@ -3336,5 +3335,148 @@ END SUBROUTINE update_icebreak_sullivan
     RETURN
 
  END FUNCTION f_v_impact
+
+ REAL(real64) FUNCTION rho_rime_HP85(T_surface_int,v_impact_int,radius_int)
+    USE iso_fortran_env, ONLY: real64
+!
+!-- Rime density following Heymsfield and Pflaum (1985, JAS), Eqns. (13), (15), and (16)
+!-- T_parcel, q_parcel, p_env: must be provided
+    IMPLICIT NONE
+
+    REAL(real64), INTENT(IN) :: T_surface_int, v_impact_int, radius_int
+    REAL(real64)             :: AA
+!
+!-- Parameter describes impact of rimed particles on density: the larger the droplets, the higher the density; the higher the impact velocity, the higher the density
+    AA  = ( -1.0_real64 ) * ( radius_int * 1.0E6_real64 ) * v_impact_int / ( T_surface_int - 273.15_real64 )   ! in [ µm * m/s / °C ] (13)
+
+    IF ( T_surface_int - 273.15_real64 .GT. -5.0_real64  .OR.  AA .GT. 1.60_real64 )  THEN
+       AA = MIN( AA, 3.5_real64 )  ! limiter as suggested by Shima et al. (2020) to avoid too small densities for temperatures close to zero, also supported by measurements presented in Pflaum and Pruppacher (1979)
+       rho_rime_HP85 = EXP( -0.03115_real64 - 1.7030_real64 * AA + 0.9116_real64 * AA**2 - 0.1224_real64 * AA**3 ) ! (16)
+    ELSE
+       rho_rime_HP85 = 0.30_real64 * AA**0.44_real64  ! (15)  -> see Fig. 5
+    ENDIF
+    rho_rime_HP85 = rho_rime_HP85 * 1000.0_real64 ! from g/cm^3 to kg/m^3
+    rho_rime_HP85 = MAX( MIN( rho_rime_HP85, 910.0_real64 ), 100.0_real64 ) ! limit values as suggested by Heymsfield and Pflaum (1985, JAS)
+
+    RETURN
+
+ END FUNCTION rho_rime_HP85
+
+ REAL(real64) FUNCTION E_BG74(pp,N_Re,N_St)
+    USE iso_fortran_env, ONLY: real64
+!
+!-- Collision efficiencies by Beard and Grover (1974, JAS)
+    USE lcm_parameters, ONLY: pi
+
+    IMPLICIT NONE
+
+    REAL(real64), INTENT(IN) :: pp, N_Re, N_St
+    REAL(real64)             :: FF, GG, N_St0, ZZ, HH, y_c0
+!
+!-- Characteristic Stokes number
+    FF    = LOG(N_Re)
+    GG    = -0.1007_real64 - 0.358_real64 * FF + 0.0261_real64 * FF**2
+    N_St0 = EXP(GG)
+!
+!-- Collision efficiency
+    ZZ     = LOG(N_St/N_St0)
+    HH     = 0.1465_real64 + 1.302_real64 * ZZ - 0.607_real64 * ZZ**2 + 0.293_real64 * ZZ**3
+    y_c0   = MAX( 2.0_real64 / pi * ATAN(HH), 0.0_real64 )
+    E_BG74 = ( y_c0 + pp )**2 / ( 1.0_real64 + pp )**2
+
+    RETURN
+
+ END FUNCTION E_BG74
+
+ REAL(real64) FUNCTION E_EM17_plates(N_Re_in,N_Fr)
+    USE iso_fortran_env, ONLY: real64
+!
+!-- Riming efficiencies for plates by Erfani and Mitchell (2017, ACP)
+    IMPLICIT NONE
+
+    REAL(real64), INTENT(IN) :: N_Re_in, N_Fr
+    REAL(real64)             :: N_Fr_crit, E_EM17, N_Fr_thres, N_Re
+!
+!-- Bound Reynolds number
+    N_Re = MIN( MAX( N_Re_in, 2.0_real64 ), 120.0_real64 )
+!
+!-- Critical mixed Froude number
+    IF ( N_Re .GT. 1.0_real64  .AND.  N_Re .LE. 10.0_real64 )  THEN
+       N_Fr_crit = 1.250_real64 * N_Re**(-0.350_real64)
+    ELSEIF ( N_Re .GT. 10.0_real64  .AND.  N_Re .LE. 40.0_real64 )  THEN
+       N_Fr_crit = 1.072_real64 * N_Re**(-0.301_real64)
+    ELSEIF ( N_Re .GT. 40.0_real64  .AND.  N_Re .LE. 120.0_real64 )  THEN
+       N_Fr_crit = 0.356_real64 * N_Re**(-0.003_real64)
+    ENDIF
+!
+!-- Threshold mixed Froude number
+    N_Fr_thres = -5.07E-10_real64 * N_Re**5 + 1.73E-7_real64 * N_Re**4 - 2.17E-5_real64 * N_Re**3 + 0.0013_real64 * N_Re**2 - 0.037_real64 * N_Re + 0.8355_real64
+!
+!-- Collision efficiency
+    IF ( N_Fr .GE. 0.01_real64  .AND.  N_Fr .LE. 0.35_real64  .AND.  N_Re .GT. 2.0_real64  .AND.  N_Re .LE. 120.0_real64 )  THEN
+       E_EM17 = ( 0.787_real64 * N_Fr**0.988_real64 ) * ( 0.263_real64 * LOG( N_Re ) - 0.264_real64 )
+    ELSEIF ( N_Fr .GE. 0.35_real64  .AND.  N_Fr .LE. N_Fr_thres  .AND.  N_Re .GT. 2.0_real64  .AND.  N_Re .LE. 120.0_real64 )  THEN
+       E_EM17 = ( 0.7475_real64 * LOG10( N_Fr ) + 0.620_real64 ) * ( 0.263_real64 * LOG( N_Re ) - 0.264_real64 )
+    ELSEIF ( N_Fr .GT. N_Fr_thres  .AND.  N_Fr .LT. 35.0_real64  .AND.  N_Re .GE. 1.0_real64  .AND.  N_Re .LE. 120.0_real64 )  THEN
+       E_EM17 = SQRT( MAX( 0.0_real64, 1.0_real64 - 1.0_real64 / 5.0_real64 * ( LOG10( N_Fr / N_Fr_crit ) - SQRT(5.0_real64) )**2 ) )
+    ELSE
+       E_EM17 = 0.0_real64
+    ENDIF
+
+    E_EM17_plates = E_EM17
+
+    RETURN
+
+ END FUNCTION E_EM17_plates
+
+ REAL(real64) FUNCTION E_EM17_columns(N_Re_in, N_Fr)
+    USE iso_fortran_env, ONLY: real64
+!
+!-- Riming efficiencies for columns by Erfani and Mitchell (2017, ACP)
+    IMPLICIT NONE
+
+    REAL(real64), INTENT(IN) :: N_Re_in, N_Fr
+    REAL(real64)             :: N_Fr_crit, N_Fr_thres, rrr, E_EM17, N_Re
+!
+!-- Bound Reynolds number
+    N_Re = MIN( MAX( N_Re_in, 0.2_real64 ), 20.0_real64 )
+!
+!-- Critical mixed Froude number
+    IF ( N_Re .GE. 0.2_real64  .AND.  N_Re .LE. 1.7_real64 )  THEN
+       N_Fr_crit = 0.7797_real64 * N_Re**(-0.009_real64)
+    ELSEIF ( N_Re .GT. 1.7_real64  .AND.  N_Re .LE. 20.0_real64 )  THEN
+       N_Fr_crit = 1.0916_real64 * N_Re**(-0.635_real64)
+    ENDIF
+!
+!-- Threshold mixed Froude number
+    IF ( N_Re .GE. 0.2_real64  .AND.  N_Re .LE. 2.0_real64 )  THEN
+       N_Fr_thres = 0.0251_real64 * N_Re**2 - 0.0144_real64 * N_Re + 0.811_real64
+    ELSEIF ( N_Re .GT. 2.0_real64  .AND.  N_Re .LE. 20.0_real64 )  THEN
+       N_Fr_thres = -0.0003_real64 * N_Re**3 + 0.0124_real64 * N_Re**2 - 0.1634_real64 * N_Re + 1.0075_real64
+    ENDIF
+!
+!-- r parameter related to the major radius of the ellipse (typo in Eqn. (19) -> switch lines)
+    IF ( N_Re .GE. 0.2_real64  .AND.  N_Re .LE. 1.7_real64 )  THEN
+       rrr = 0.7422_real64 * N_Re**0.2111_real64
+    ELSEIF ( N_Re .GT. 1.7_real64  .AND.  N_Re .LE. 20.0_real64 )  THEN
+       rrr = 0.8025_real64 * N_Re**0.0604_real64
+    ENDIF
+!
+!-- Collision efficiency
+    IF ( N_Fr .GE. 0.01_real64  .AND.  N_Fr .LE. N_Fr_thres  .AND.  N_Re .GE. 0.2_real64  .AND.  N_Re .LE. 3.0_real64 )  THEN
+       E_EM17 = ( 0.787_real64 * N_Fr**0.988_real64 ) * ( -0.0121_real64 * N_Re**2 + 0.1297_real64 * N_Re + 0.0598_real64 )
+    ELSEIF ( N_Fr .GE. 0.01_real64  .AND.  N_Fr .LE. N_Fr_thres  .AND.  N_Re .GT. 3.0_real64  .AND.  N_Re .LE. 20.0_real64 )  THEN
+       E_EM17 = ( 0.787_real64 * N_Fr**0.988_real64 ) * ( -0.0005_real64 * N_Re**2 + 0.1028_real64 * N_Re + 0.0359_real64 )
+    ELSEIF ( N_Fr .GT. N_Fr_thres  .AND.  N_Fr .LT. 20.0_real64  .AND.  N_Re .GE. 0.2_real64  .AND.  N_Re .LE. 20.0_real64 )  THEN
+       E_EM17 = rrr * SQRT( MAX( 0.0_real64, 1.0_real64 - 1.0_real64 / 3.5_real64 * ( LOG10( N_Fr / N_Fr_crit ) - SQRT(3.5_real64) )**2 ) )
+    ELSE
+       E_EM17 = 0.0_real64
+    ENDIF
+
+    E_EM17_columns = E_EM17
+
+    RETURN
+
+ END FUNCTION E_EM17_columns
 
 END MODULE lcm_collision
