@@ -27,6 +27,8 @@ module lcm_microphysics_state
    public :: shattering_number, ds_prof
    public :: d2_number, d2_prof
    public :: riming_mass, rime_splinter_number, rim_prof, frz_prof, rs_prof
+   public :: liquid_sedimentation_flux, ice_sedimentation_flux
+   public :: cold_sedimentation_flux, warm_sedimentation_flux, sfx_prof, precsfc, prec_xy
    public :: tabs_LCM, qv_LCM, absolute_supersaturation, relative_supersaturation, last_temperature
 
    real(real64), allocatable :: transported_temperature(:,:,:)
@@ -61,6 +63,11 @@ module lcm_microphysics_state
    real(real64), allocatable :: d2_number(:,:,:), d2_prof(:)
    real(real64), allocatable :: riming_mass(:,:,:), rime_splinter_number(:,:,:)
    real(real64), allocatable :: rim_prof(:), frz_prof(:), rs_prof(:)
+
+   ! SAM micro_field slots ipl, ipi, ipcold, ipwarm: raw mass times settling speed.
+   real(real64), allocatable :: liquid_sedimentation_flux(:,:,:), ice_sedimentation_flux(:,:,:)
+   real(real64), allocatable :: cold_sedimentation_flux(:,:,:), warm_sedimentation_flux(:,:,:)
+   real(real64), allocatable :: sfx_prof(:), precsfc(:,:), prec_xy(:,:)
 
 contains
 
@@ -127,6 +134,16 @@ contains
       rim_prof = 0.0_real64
       frz_prof = 0.0_real64
       rs_prof = 0.0_real64
+      allocate(liquid_sedimentation_flux(nx,ny,nz), ice_sedimentation_flux(nx,ny,nz), &
+               cold_sedimentation_flux(nx,ny,nz), warm_sedimentation_flux(nx,ny,nz), &
+               sfx_prof(nz), precsfc(nx,ny), prec_xy(nx,ny))
+      liquid_sedimentation_flux = 0.0_real64
+      ice_sedimentation_flux = 0.0_real64
+      cold_sedimentation_flux = 0.0_real64
+      warm_sedimentation_flux = 0.0_real64
+      sfx_prof = 0.0_real64
+      precsfc = 0.0_real64
+      prec_xy = 0.0_real64
       allocate(tabs_LCM(nx,ny,nz), qv_LCM(nx,ny,nz), last_temperature(nx,ny,nz), &
                absolute_supersaturation(nx,ny,nz), relative_supersaturation(nx,ny,nz))
    end subroutine lcm_initialize_microphysics_state
@@ -163,6 +180,10 @@ contains
          d2_number = 0.0_real64
          riming_mass = 0.0_real64
          rime_splinter_number = 0.0_real64
+         liquid_sedimentation_flux = 0.0_real64
+         ice_sedimentation_flux = 0.0_real64
+         cold_sedimentation_flux = 0.0_real64
+         warm_sedimentation_flux = 0.0_real64
          diagnostic_step_count = 0
          diagnostic_elapsed_time = 0.0_real64
       endif
@@ -179,6 +200,9 @@ contains
       rim_prof = 0.0_real64
       frz_prof = 0.0_real64
       rs_prof = 0.0_real64
+      sfx_prof = 0.0_real64
+      precsfc = 0.0_real64
+      prec_xy = 0.0_real64
 
       diagnostic_step_count = diagnostic_step_count + 1
       diagnostic_elapsed_time = diagnostic_elapsed_time + time_step

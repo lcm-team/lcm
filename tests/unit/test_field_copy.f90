@@ -46,6 +46,10 @@ program test_field_copy
    call assert_true(all(host_fields%w%expected_shape == [2,2,3]), "configured w staggering")
    call assert_true(all(temperature_field%expected_shape == [2,2,2]), "configured volume size")
    call assert_true(all(host_fields%pressure%expected_shape == [1,1,2]), "configured profile size")
+   call assert_true(all(host_fields%reference_temperature%expected_shape == [1,1,2]), "configured reference temperature")
+   call assert_true(host_fields%reference_temperature%units == "K", "reference temperature units")
+   call assert_true(all(host_fields%reference_temperature%dimensions == [character(len=8) :: "","","z"]), &
+                    "reference temperature profile dimension")
    call assert_true(.not. allocated(host_fields%dry_air_density%values), "setup leaves optional input absent")
 
    u_face = 1.0_real64

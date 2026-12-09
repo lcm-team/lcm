@@ -55,8 +55,8 @@ Units, velocity staggering and physical local-domain shapes are unchanged.
 Within each advance, one cell loop applies SGS mixing when enabled, liquid
 condensation/evaporation, and then collision/coalescence. Empty cells are
 skipped. Collection requires `switch_collection` and the internal LCM step
-to reach `start_collection`. Diagnostics are prepared once before the cell
-loop. The standalone whole-grid growth and SGS entry points
+to reach `start_collection`. Diagnostics are prepared once at the start of
+the advance, before particle transport. The standalone whole-grid growth and SGS entry points
 remain available for direct process callers.
 
 Cell process diagnostics default to one-step totals. Enable averaging with
@@ -83,11 +83,48 @@ including when timesteps vary. Read completed totals after the physics call
 and before the next advance. Unit conversion and file writing belong in the
 future output code; this state module retains raw totals.
 
-Ice growth/freezing remains unsupported and explicitly rejected. Collisions
-use the stored particle `w_sedi` values; the standalone calculation of terminal
-velocities still needs to be ported. Host adapters retrieve the accumulated
-temperature/vapor changes through `lcm_couple_to_host` and apply them to their
-own model fields. This internal cell-loop change does not change the host API.
+Before particle motion, `micro_terminal_velocity` calculates `w_sedi` when
+`switch_sedimentation` is enabled and `start_sedimentation` has been reached.
+It follows SAM's liquid Beard size regimes and active ice drag formula in
+`micro_sedi.f90`, at the same pinned revision as the collision port. The old
+commented `micro_sedimentation` procedure stays inactive: particle transport
+already subtracts `w_sedi*time_step` from the vertical position. Collision and
+growth routines use the stored speed from this calculation, following SAM's
+process order.
+
+The host must supply `host_fields%reference_temperature` before terminal
+velocity is called. It is the host reference absolute-temperature profile
+(SAM's `tabs0`, a horizontal-mean profile), in K with shape `(1,1,nz)`:
+
+```fortran
+call lcm_set_field(host_fields%reference_temperature, reshape(reference_temperature, [1,1,nz]))
+```
+
+This explicit input preserves the distinction from the evolving cell field
+`tabs_LCM`. LCM does not infer a reference profile from a rank-local mean or
+fall back to cell temperature. The host can refresh it through the same setter.
+Pressure remains in Pa; the routine's reference pressure is converted from
+SAM's 1013.25 hPa to 101325 Pa. When settling-speed calculation is disabled or
+has not started, no reference-temperature input is required and stored speeds
+are left unchanged, as in SAM.
+
+Sedimentation diagnostics are public raw arrays in `lcm_microphysics_state`.
+`liquid_sedimentation_flux`, `ice_sedimentation_flux`,
+`cold_sedimentation_flux`, and `warm_sedimentation_flux` correspond to SAM's
+`ipl`, `ipi`, `ipcold`, and `ipwarm` slots. They sum total particle water mass
+times speed (with the cold-fraction split) and follow the configured diagnostic
+interval. These are sums of flux samples, not time-integrated water masses.
+`sfx_prof` resets each step. `precsfc` and `prec_xy` also reset each step and
+retain SAM's bottom-layer expression `mass*speed/(dz*dV*rho_air)`. These
+estimated bottom-layer rates differ from the actual particle-removal masses
+recorded by `lcm_boundary_diagnostics`. No new output conversion or automatic
+host precipitation feedback is added here.
+
+Ice terminal speeds can be calculated directly, but ice growth/freezing in
+`lcm_advance` remains unsupported and explicitly rejected. Host adapters
+retrieve the accumulated temperature/vapor changes through `lcm_couple_to_host`
+and apply them to their own model fields. The new reference-temperature input
+uses the existing field setter; the feedback calls remain unchanged.
 
 LCM owns its saturation calculations in `lcm_saturation`, shared by initialization,
 condensation, collisions, LEM/SGS and supersaturation feedback. Hosts supply
