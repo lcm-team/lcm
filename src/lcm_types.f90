@@ -215,6 +215,9 @@ module lcm_types
       type(lcm_var_t) :: pressure = lcm_var_t( &
          var_name="pressure", long_name="Air pressure", units="Pa", &
          dimensions=[character(len=8) :: "", "", "z"])
+      type(lcm_var_t) :: reference_temperature = lcm_var_t( &
+         var_name="reference_temperature", long_name="Host reference absolute-temperature profile (SAM tabs0)", units="K", &
+         dimensions=[character(len=8) :: "", "", "z"])
       type(lcm_var_t) :: density = lcm_var_t( &
          var_name="density", long_name="Air density", units="kg m-3", &
          dimensions=[character(len=8) :: "", "", "z"])

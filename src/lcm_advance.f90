@@ -4,6 +4,7 @@ module lcm_advance_mod
    use lcm_config_state, only: config_is_set, config_state
    use lcm_diffusional_growth, only: micro_condensation_cell
    use lcm_collision, only: micro_collision
+   use lcm_sedi, only: micro_terminal_velocity
    use lcm_grid_state, only: grid_state
    use lcm_coupling, only: lcm_couple_from_host
    use lcm_exchange_directions, only: lcm_exchange_x_phase, &
@@ -45,6 +46,7 @@ contains
    subroutine run_lcm_advance_sequence(time_step)
       real(real64), intent(in) :: time_step
 
+      call lcm_reset_microphysics_diagnostics(time_step)
       call lcm_couple_from_host()
       call advance_lcm_particles(time_step)
       call apply_lcm_particle_boundaries()
@@ -83,6 +85,19 @@ contains
 
    subroutine advance_lcm_particles(time_step)
       real(real64), intent(in) :: time_step
+      integer :: i, j, k
+
+      if (config_state%switch_sedimentation .and. &
+          current_lcm_step >= config_state%start_sedimentation) then
+         do k = 1, grid_state%grid%nz
+            do j = 1, grid_state%grid%ny_local
+               do i = 1, grid_state%grid%nx_local
+                  if (cell_particles(i,j,k)%count == 0) cycle
+                  call micro_terminal_velocity(i, j, k)
+               enddo
+            enddo
+         enddo
+      endif
 
       call lcm_prepare_particle_velocities()
       call lcm_refine_particle_velocities(time_step)
@@ -104,8 +119,6 @@ contains
       if (config_state%switch_ice) then
          error stop 'LCM condensation: SAM ice-growth/freezing branches are not yet ported'
       endif
-
-      call lcm_reset_microphysics_diagnostics(time_step)
 
       do k = 1, grid_state%grid%nz
          do j = 1, grid_state%grid%ny_local

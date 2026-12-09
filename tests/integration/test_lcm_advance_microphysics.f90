@@ -75,7 +75,7 @@ contains
       if (trim(mode) == 'delayed') minimal_host_config%start_collection = minimal_host_config%nstep_lcm_init + 1
       minimal_host_config%switch_linear_sampling_collection = .true.
       minimal_host_config%switch_breakup = .false.
-      minimal_host_config%switch_sedimentation = .false.
+      minimal_host_config%switch_sedimentation = trim(mode) == 'settling'
       minimal_host_config%switch_sgs_velocities = .false.
       minimal_host_config%switch_particle_source = .false.
       minimal_host_config%switch_phase_sources = .false.
@@ -139,6 +139,10 @@ contains
                   p%w_sedi = 21
                endif
             endif
+            if (trim(mode) == 'settling') then
+               p%weight = 10_int64*p%weight
+               p%w_sedi = 0.0_real64
+            endif
             p%mass_water = real(p%weight,real64)*4.0_real64/3.0_real64*pi*rho_liq*radius**3
             p%mass_aero = real(p%weight,real64)*4.0_real64/3.0_real64*pi*2170.0_real64*(.05e-6_real64)**3
             p%aerosol_portions(1) = 1
@@ -162,6 +166,10 @@ contains
       if (collision_calls == 2) i = 2
       if (collision_calls == 3) j = 2
       call require(collision_calls <= 3, 'empty cells skip collision')
+      if (trim(mode) == 'settling') then
+         call require(all(cell_particles(i,j,1)%particles(:cell_particles(i,j,1)%count)%w_sedi > 0), &
+                      'collision receives calculated settling speeds')
+      endif
       if (collision_calls == 1 .and. new_interval) &
          call require(diagnostics_zero(), 'collision diagnostics reset at interval start')
       if (collision_calls == 1 .and. .not. new_interval) then

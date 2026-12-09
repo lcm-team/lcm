@@ -12,6 +12,7 @@ The tests are grouped by the behavior they verify.
 | `test_lcm_advance_particle_exchange_mpi` | Particle exchange through the full `lcm_advance` path |
 | `test_particle_source` | Particle source creation |
 | `test_lcm_advance_microphysics` | Cell-wise SGS/growth/collision order, collection gates, diagnostic resets, water conservation, and rejection of unported ice physics |
+| `test_sedimentation` | Liquid and ice speeds against pinned SAM values, flux budgets, averaging/reset timing, transport order, switches, and required reference temperature |
 | `test_diagnostic_averaging` | Multi-step raw cell budgets, per-step profiles, elapsed-time tracking, and interval changes |
 | `test_minimal_les_host_*` | Host coupling, cell crossing, and physical boundary behavior |
 

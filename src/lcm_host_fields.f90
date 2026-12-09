@@ -28,6 +28,7 @@ contains
       host_fields%dry_air_density%expected_shape = [nx,ny,nz]
       host_fields%pressure%expected_shape = [1,1,nz]
       host_fields%density%expected_shape = [1,1,nz]
+      host_fields%reference_temperature%expected_shape = [1,1,nz]
    end subroutine lcm_configure_field_shapes
 
    !> Copy one explicitly selected variable into LCM-owned storage.
