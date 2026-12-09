@@ -2053,6 +2053,7 @@ END SUBROUTINE update_icebreak_sullivan
  SUBROUTINE determine_riming(m,n,i,j,k,n_particles,check_collection,check_shattering,check_d2,p_crit,nfrag_tot,nfrag_b,nfrag_s,nfrag_liq,time_step)
 
     USE iso_fortran_env, ONLY: real64
+    USE lcm_ds, ONLY: ds_phillips, ds_lachapelle, ds_lauber, ds2
     USE lcm_particle_state, ONLY: cell_particles
     USE lcm_config_state, ONLY: config_state
     USE lcm_grid_state, ONLY: grid_state
