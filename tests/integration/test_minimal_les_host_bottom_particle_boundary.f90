@@ -3,7 +3,7 @@ program test_minimal_les_host_bottom_particle_boundary
    use iso_fortran_env, only: int64, real64
    use lcm_boundary_diagnostics, only: boundary_diagnostics
    use lcm_grid_state, only: grid_state
-   use lcm_host_interface, only: lcm_advance
+   use lcm_host_interface, only: lcm_advance, lcm_set_config
    use lcm_parameters, only: pi, rho_liq
    use lcm_particle_properties, only: lcm_particle_radius
    use lcm_particle_state, only: cell_particles, lcm_add_particle, &
@@ -11,7 +11,7 @@ program test_minimal_les_host_bottom_particle_boundary
    use lcm_types, only: lcm_particle_t
    use minimal_les_host, only: minimal_host_dx, minimal_host_dy, &
                                minimal_host_u, minimal_host_v, minimal_host_w, &
-                               setup_minimal_les_host, supply_minimal_host_fields
+                               setup_minimal_les_host, supply_minimal_host_fields, minimal_host_config
 
    implicit none
 
@@ -53,6 +53,9 @@ program test_minimal_les_host_bottom_particle_boundary
 contains
 
    subroutine configure_downward_host_velocity()
+      ! Isolate the prescribed resolved/SGS boundary crossing; settling has its own integration cases.
+      minimal_host_config%switch_sedimentation = .false.
+      call lcm_set_config(minimal_host_config)
       minimal_host_u = 0.0_real64
       minimal_host_v = 0.0_real64
       minimal_host_w = -2.0_real64
