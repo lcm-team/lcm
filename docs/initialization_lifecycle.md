@@ -52,6 +52,43 @@ These setters replace the former `lcm_attach_*` APIs; existing host adapters
 must replace attachment at initialization and explicitly send updates each step.
 Units, velocity staggering and physical local-domain shapes are unchanged.
 
+Within each advance, one cell loop applies SGS mixing when enabled, liquid
+condensation/evaporation, and then collision/coalescence. Empty cells are
+skipped. Collection requires `switch_collection` and the internal LCM step
+to reach `start_collection`. Diagnostics are prepared once before the cell
+loop. The standalone whole-grid growth and SGS entry points
+remain available for direct process callers.
+
+Cell process diagnostics default to one-step totals. Enable averaging with
+the SAM-named configuration fields:
+
+```fortran
+config%avg_micro_flag = .true.
+config%nsave3D_mod = 10 ! Number of LCM timesteps in one diagnostic interval.
+```
+
+An interval starts with the first advance and contains the configured number
+of LCM steps. Cell totals accumulate in their existing arrays; vertical
+profiles still reset every step, as in SAM. After a successful `lcm_advance`,
+`diagnostics_ready` is true at a complete interval. The completed totals stay
+available until the next advance starts a new interval. Changing the averaging
+flag or interval starts a fresh interval on the next step. An interval of one
+step is equivalent to instantaneous diagnostics. The whole-grid growth-only
+entry point also treats each call as one diagnostic timestep.
+
+The accumulated diagnostic arrays remain directly accessible from
+`lcm_microphysics_state`. `diagnostic_step_count` and `diagnostic_elapsed_time`
+report the number of steps and actual elapsed time in the current interval,
+including when timesteps vary. Read completed totals after the physics call
+and before the next advance. Unit conversion and file writing belong in the
+future output code; this state module retains raw totals.
+
+Ice growth/freezing remains unsupported and explicitly rejected. Collisions
+use the stored particle `w_sedi` values; the standalone calculation of terminal
+velocities still needs to be ported. Host adapters retrieve the accumulated
+temperature/vapor changes through `lcm_couple_to_host` and apply them to their
+own model fields. This internal cell-loop change does not change the host API.
+
 LCM owns its saturation calculations in `lcm_saturation`, shared by initialization,
 condensation, collisions, LEM/SGS and supersaturation feedback. Hosts supply
 atmospheric fields; no saturation callbacks or DALES module imports are required.

@@ -21,7 +21,7 @@ module lcm_diffusional_growth
    use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
    use lcm_microphysics_state, only: lcm_get_cell_mean_history, &
-      lcm_reset_condensation_diagnostics, &
+      lcm_reset_microphysics_diagnostics, &
       lcm_add_condensation_diagnostics, tabs_LCM, qv_LCM, &
       absolute_supersaturation, relative_supersaturation, last_temperature
    use lcm_particle_state, only: cell_particles, &
@@ -34,6 +34,7 @@ module lcm_diffusional_growth
    private
 
    public :: lcm_apply_diffusional_growth
+   public :: micro_condensation_cell
    public :: get_growth_coefficients
 
 contains
@@ -51,7 +52,7 @@ contains
       integer :: i, j, k
       integer :: nx, ny, nz
 
-      call lcm_reset_condensation_diagnostics()
+      call lcm_reset_microphysics_diagnostics(time_step)
 
       ! SAM's micro_condensation always executes ice growth and phase changes
       ! when ice particles exist. Those branches are not yet ported here, so

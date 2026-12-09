@@ -67,6 +67,7 @@ set(LCM_CORE_SOURCES
   "${LCM_SOURCE_DIR}/lcm_lem.f90"
   "${LCM_SOURCE_DIR}/lcm_sgs_mixing.f90"
   "${LCM_SOURCE_DIR}/lcm_diffusional_growth.f90"
+  "${LCM_SOURCE_DIR}/lcm_collision.f90"
   "${LCM_SOURCE_DIR}/lcm_initialization_state.f90"
   "${LCM_SOURCE_DIR}/lcm_advance.f90"
   "${LCM_SOURCE_DIR}/lcm_host_interface.f90"
@@ -830,3 +831,31 @@ target_link_libraries(test_minimal_les_host_outgoing_particles PRIVATE lcm_minim
 target_link_libraries(test_minimal_les_host_top_particle_boundary PRIVATE lcm_minimal_host_fixture)
 target_link_libraries(test_minimal_les_host_bottom_particle_boundary PRIVATE lcm_minimal_host_fixture)
 target_link_libraries(test_lem_sgs_mixing PRIVATE lcm_minimal_host_fixture)
+
+add_executable(test_lcm_advance_microphysics
+  tests/integration/test_lcm_advance_microphysics.f90)
+target_link_libraries(test_lcm_advance_microphysics PRIVATE lcm lcm_minimal_host_fixture)
+add_executable(test_diagnostic_averaging tests/unit/test_diagnostic_averaging.f90)
+target_link_libraries(test_diagnostic_averaging PRIVATE lcm lcm_minimal_host_fixture)
+add_test(NAME diagnostic_averaging COMMAND test_diagnostic_averaging)
+add_test(NAME diagnostic_averaging_invalid_interval
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:test_diagnostic_averaging>
+    -DCASE=invalid_interval "-DEXPECTED=LCM nsave3D_mod must be at least one timestep"
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/check_microphysics_failure.cmake)
+foreach(case warm disabled delayed lem averaging)
+  add_test(NAME lcm_advance_microphysics_${case}
+    COMMAND test_lcm_advance_microphysics ${case})
+endforeach()
+foreach(case ice_flag ice_particle)
+  if(case STREQUAL "ice_flag")
+    set(expected "LCM condensation: SAM ice-growth/freezing branches are not yet ported")
+  else()
+    set(expected "LCM condensation: SAM ice-growth/phase-change branches are not yet ported")
+  endif()
+  add_test(NAME lcm_advance_microphysics_${case}
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=$<TARGET_FILE:test_lcm_advance_microphysics>
+      -DCASE=${case} "-DEXPECTED=${expected}"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/check_microphysics_failure.cmake)
+endforeach()

@@ -2,22 +2,24 @@
 module lcm_advance_mod
    use iso_fortran_env, only: real64
    use lcm_config_state, only: config_is_set, config_state
-   use lcm_diffusional_growth, only: lcm_apply_diffusional_growth
+   use lcm_diffusional_growth, only: micro_condensation_cell
+   use lcm_collision, only: micro_collision
    use lcm_grid_state, only: grid_state
    use lcm_coupling, only: lcm_couple_from_host
    use lcm_exchange_directions, only: lcm_exchange_x_phase, &
                                       lcm_exchange_y_phase
    use lcm_initialization_state, only: lcm_is_initialized
+   use lcm_microphysics_state, only: lcm_reset_microphysics_diagnostics
    use lcm_parallel_state, only: parallel_state
    use lcm_particle_boundaries, only: lcm_apply_particle_boundaries
    use lcm_particle_exchange, only: lcm_exchange_particle_phase
-   use lcm_particle_state, only: lcm_prepare_particle_migration, &
+   use lcm_particle_state, only: cell_particles, lcm_prepare_particle_migration, &
                                  lcm_prepare_particle_velocities, &
                                  lcm_refine_particle_velocities, &
                                  lcm_update_particle_positions
    use lcm_particle_source, only: lcm_apply_particle_sources
 
-   use lcm_sgs_mixing, only: lcm_apply_sgs_mixing,lcm_validate_lem_environment
+   use lcm_sgs_mixing, only: mix_cell, lcm_validate_lem_environment
    implicit none
 
    private
@@ -49,7 +51,6 @@ contains
       call prepare_lcm_particle_migration()
       call exchange_lcm_particles()
       call lcm_apply_particle_sources(time_step, current_lcm_step)
-      if(config_state%switch_lem_micro)call lcm_apply_sgs_mixing(time_step)
       call apply_lcm_microphysics(time_step)
    end subroutine run_lcm_advance_sequence
 
@@ -98,8 +99,27 @@ contains
 
    subroutine apply_lcm_microphysics(time_step)
       real(real64), intent(in) :: time_step
+      integer :: i, j, k
 
-      call lcm_apply_diffusional_growth(time_step, current_lcm_step)
+      if (config_state%switch_ice) then
+         error stop 'LCM condensation: SAM ice-growth/freezing branches are not yet ported'
+      endif
+
+      call lcm_reset_microphysics_diagnostics(time_step)
+
+      do k = 1, grid_state%grid%nz
+         do j = 1, grid_state%grid%ny_local
+            do i = 1, grid_state%grid%nx_local
+               if (cell_particles(i,j,k)%count == 0) cycle
+               if (config_state%switch_lem_micro) call mix_cell(i, j, k, time_step)
+               call micro_condensation_cell(i, j, k, time_step, current_lcm_step)
+               if (config_state%switch_collection .and. &
+                   current_lcm_step >= config_state%start_collection) then
+                  call micro_collision(i, j, k, time_step)
+               endif
+            enddo
+         enddo
+      enddo
    end subroutine apply_lcm_microphysics
 
    subroutine exchange_lcm_particles()

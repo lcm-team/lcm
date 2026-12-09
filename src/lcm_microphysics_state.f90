@@ -16,7 +16,10 @@ module lcm_microphysics_state
    public :: lcm_set_thermodynamic_history
    public :: lcm_get_cell_mean_history
    public :: lcm_reset_condensation_diagnostics
+   public :: lcm_reset_microphysics_diagnostics
+   public :: diagnostics_ready, diagnostic_step_count, diagnostic_elapsed_time
    public :: lcm_add_condensation_diagnostics
+   public :: condensation_mass, evaporation_mass, activation_weight, deactivation_weight
    public :: breakup_number, breakup_number_profile
    public :: coalescence_mass, coal_prof, aut_prof, acc_prof
    public :: icebreak_number, icebrk_prof
@@ -35,7 +38,13 @@ module lcm_microphysics_state
    real(real64), allocatable :: absolute_supersaturation(:,:,:), relative_supersaturation(:,:,:)
    real(real64), allocatable :: last_temperature(:,:,:)
 
-   ! Raw per-step increments, retained for a future diagnostics/output reader.
+   integer, protected, save :: diagnostic_step_count = 0
+   real(real64), protected, save :: diagnostic_elapsed_time = 0.0_real64
+   logical, protected, save :: diagnostics_ready = .false.
+   logical, save :: previous_averaging = .false.
+   integer, save :: previous_interval = 1
+
+   ! Raw cell increments; retained across the averaging window when enabled.
    real(real64), allocatable :: condensation_mass(:,:,:)
    real(real64), allocatable :: evaporation_mass(:,:,:)
    real(real64), allocatable :: activation_weight(:,:,:)
@@ -134,6 +143,50 @@ contains
       pressure = transported_pressure(i,j,k)
       qv = transported_qv(i,j,k)
    end subroutine lcm_get_cell_mean_history
+
+   !> Start a physics step, retaining cell budgets until their interval ends.
+   subroutine lcm_reset_microphysics_diagnostics(time_step)
+      real(real64), intent(in) :: time_step
+      logical :: new_interval
+
+      if (time_step <= 0.0_real64) error stop 'LCM diagnostic timestep must be positive'
+      new_interval = .not. config_state%avg_micro_flag .or. diagnostic_step_count == 0 .or. &
+         diagnostics_ready .or. (config_state%avg_micro_flag .neqv. previous_averaging) .or. &
+         config_state%nsave3D_mod /= previous_interval
+      if (new_interval) then
+         call lcm_reset_condensation_diagnostics()
+         breakup_number = 0.0_real64
+         coalescence_mass = 0.0_real64
+         icebreak_number = 0.0_real64
+         aggregation_mass = 0.0_real64
+         shattering_number = 0.0_real64
+         d2_number = 0.0_real64
+         riming_mass = 0.0_real64
+         rime_splinter_number = 0.0_real64
+         diagnostic_step_count = 0
+         diagnostic_elapsed_time = 0.0_real64
+      endif
+
+      ! SAM's vertical profiles always describe the current timestep.
+      breakup_number_profile = 0.0_real64
+      coal_prof = 0.0_real64
+      aut_prof = 0.0_real64
+      acc_prof = 0.0_real64
+      icebrk_prof = 0.0_real64
+      agg_prof = 0.0_real64
+      ds_prof = 0.0_real64
+      d2_prof = 0.0_real64
+      rim_prof = 0.0_real64
+      frz_prof = 0.0_real64
+      rs_prof = 0.0_real64
+
+      diagnostic_step_count = diagnostic_step_count + 1
+      diagnostic_elapsed_time = diagnostic_elapsed_time + time_step
+      diagnostics_ready = .not. config_state%avg_micro_flag .or. &
+         diagnostic_step_count == config_state%nsave3D_mod
+      previous_averaging = config_state%avg_micro_flag
+      previous_interval = config_state%nsave3D_mod
+   end subroutine lcm_reset_microphysics_diagnostics
 
    subroutine lcm_reset_condensation_diagnostics()
       if (.not. allocated(condensation_mass)) then

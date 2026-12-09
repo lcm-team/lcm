@@ -76,6 +76,7 @@ module lcm_types
       integer :: n_uvw_iteration = 1
       integer :: start_sedimentation = 1
       integer :: start_collection = 1
+      integer :: nsave3D_mod = 1
       integer :: breakup_conserve_mode = 1
       integer :: n_start_source_aero = -1
       integer :: n_end_source_aero = -1
@@ -130,6 +131,7 @@ module lcm_types
       logical :: switch_spec_aero = .false.
       logical :: track_some_particles = .false.
       logical :: horiz_average_spec = .true.
+      logical :: avg_micro_flag = .false.
       logical :: start_from_restart = .false.
       real(real64) :: bottom_removal_radius = 1.0e-6_real64
       real :: r_separate_micro = 25.0e-6
