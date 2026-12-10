@@ -173,6 +173,10 @@ contains
    subroutine validate_config(config)
       type(lcm_config_t), intent(in) :: config
 
+      if (config%nsave3D_mod < 1) then
+         error stop 'LCM nsave3D_mod must be at least one timestep'
+      endif
+
       if (config%np_xy <= 0) then
          error stop 'LCM config np_xy must be positive'
       endif

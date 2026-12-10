@@ -52,6 +52,77 @@ These setters replace the former `lcm_attach_*` APIs; existing host adapters
 must replace attachment at initialization and explicitly send updates each step.
 Units, velocity staggering and physical local-domain shapes are unchanged.
 
+The shared working fields `tabs_LCM` and `qv_LCM` in `lcm_microphysics_state`
+are `lcm_var_t` objects. Their `%values` components hold absolute temperature
+(K) and vapor mixing ratio (kg vapor/kg dry air), respectively, with physical
+dimensions `["x","y","z"]` and local shape `(nx,ny,nz)`. Initialization allocates
+these components; coupling refreshes their values once before processes, which
+then retain each other's changes. Their output names are `temperature` and
+`qv`; names, descriptions, units and dimensions remain unchanged during coupling.
+Both objects have `TARGET` so future output code can reference complete variables,
+including metadata, without copying their arrays. Read the updated values after
+microphysics and before the next host refresh. Host input snapshots remain
+separate; `lcm_couple_to_host` returns the updated thermodynamic state explicitly.
+
+Within each advance, one cell loop applies SGS mixing when enabled, liquid
+condensation/evaporation, and then collision/coalescence. Empty cells are
+skipped. Collection requires `switch_collection` and the internal LCM step
+to reach `start_collection`. Diagnostics are prepared once before the cell
+loop. The standalone whole-grid growth and SGS entry points
+remain available for direct process callers.
+
+Cell process diagnostics default to one-step totals. Enable averaging with
+the SAM-named configuration fields:
+
+```fortran
+config%avg_micro_flag = .true.
+config%nsave3D_mod = 10 ! Number of LCM timesteps in one diagnostic interval.
+```
+
+An interval starts with the first advance and contains the configured number
+of LCM steps. Cell totals accumulate in their existing arrays; vertical
+profiles still reset every step, as in SAM. After a successful `lcm_advance`,
+`diagnostics_ready` is true at a complete interval. The completed totals stay
+available until the next advance starts a new interval. Changing the averaging
+flag or interval starts a fresh interval on the next step. An interval of one
+step is equivalent to instantaneous diagnostics. The whole-grid growth-only
+entry point also treats each call as one diagnostic timestep.
+
+The accumulated diagnostic arrays remain directly accessible from
+`lcm_microphysics_state`. `diagnostic_step_count` and `diagnostic_elapsed_time`
+report the number of steps and actual elapsed time in the current interval,
+including when timesteps vary. Read completed totals after the physics call
+and before the next advance. Unit conversion and file writing belong in the
+future output code; this state module retains raw totals.
+
+Ice growth/freezing remains unsupported and explicitly rejected. Collisions
+use the stored particle `w_sedi` values; the standalone calculation of terminal
+velocities still needs to be ported. Host adapters retrieve the accumulated
+temperature/vapor changes through `lcm_couple_to_host` and apply them to their
+own model fields. This internal cell-loop change does not change the host API.
+
+LCM owns its saturation calculations in `lcm_saturation`, shared by initialization,
+condensation, collisions, LEM/SGS and supersaturation feedback. Hosts supply
+atmospheric fields; no saturation callbacks or DALES module imports are required.
+These functions follow `SRC/sat.f90` at SAM commit
+`d19664a04378bd35552f529326369fc45b297495`, using its liquid/ice polynomials,
+low-temperature branches, fitted temperature derivatives and mixing-ratio limiter.
+
+Temperature is K and pressure is Pa at every standalone call site. The pressure
+functions and their derivatives convert SAM's hPa outputs to Pa. Saturation
+mixing ratios use SAM's `0.622*es/max(es,p-es)` relation, in kg vapor/kg dry air.
+Their derivatives preserve SAM's fitted `0.622*dtesat/p` expression; they are not
+finite differences of the mixing-ratio function. Above 273.15 K, the ice pressure
+and its derivative call the same liquid functions, following SAM.
+
+`T_surface` also uses Pa, so the former Pa-to-hPa conversion and factor 100
+are removed together. Its vapor-pressure calculation retains SAM's `rgas/rv`
+constant ratio. LCM's droplet-growth/evaporation solver owns phase changes;
+DALES bulk saturation adjustment must be handled separately by the host coupling.
+The previous exponential liquid approximation has been removed. This change
+makes the saturation functions match the pinned SAM reference; it does not
+establish full numerical equivalence of the entire diffusional-growth solver.
+
 All atmospheric input arrays in LCM use rank-3 storage. Volume fields use
 `(nx,ny,nz)`, with the extra face retained on each staggered velocity axis.
 Vertical profiles (`pressure`, `density`) use `(1,1,nz)`: the third index is

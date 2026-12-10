@@ -7,11 +7,13 @@
 !! the existing particles.
 module lcm_particle_state
    use iso_fortran_env, only: int64, real64
+   use lcm_saturation, only: qsatw
+   use lcm_microphysics_state, only: tabs_LCM, qv_LCM
    use lcm_config_state, only: config_state
    use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
-   use lcm_parameters, only: fac_cond, gravity, molecular_weight_water, pi, &
-                             rho_liq, rv, specific_heat_dry_air, surface_tension_water
+   use lcm_parameters, only: fac_cond, molecular_weight_water, pi, &
+                             rho_liq, rv, surface_tension_water, gravity, specific_heat_dry_air
    use lcm_particle_location, only: lcm_locate_particle_cell
    use lcm_exchange_directions, only: lcm_exchange_direction_from_offset, &
                                       lcm_exchange_direction_for_phase, &
@@ -42,7 +44,6 @@ module lcm_particle_state
    use lcm_user, only: lcm_user_init_particles
    use lcm_velocity_interpolation, only: lcm_interpolate_particle_velocity
    use lcm_random, only: randomu
-   use lcm_saturation, only: qsatw
 
    implicit none
 
@@ -70,8 +71,6 @@ module lcm_particle_state
    public :: lcm_update_particle_cell_ownership
    public :: set_particle_position
    public :: particle_random_seed_id
-   public :: cell_tabs_lcm
-   public :: cell_absolute_temperature
    public :: inverse_error_function_approx
    public :: ice_freezing_temperature
    type(lcm_particle_cell_t), allocatable, save :: cell_particles(:,:,:)
@@ -96,6 +95,7 @@ module lcm_particle_state
    integer, parameter :: n_inv_cdf = 50000000
 
 contains
+
 
    subroutine lcm_allocate_particle_cells(initial_capacity_per_cell, &
                                           initial_capacity_vertical_levels)
@@ -888,9 +888,9 @@ contains
       seed_id = particle_random_seed_id()
       call set_particle_position(i, j, k, seed_id, particle)
       particle%w_sedi = 0.0_real64
-      particle%temperature = cell_absolute_temperature(i, j, k, &
-                                                       cell_tabs_lcm(i, j, k))
-      particle%qv = host_fields%qv%values(i,j,k)
+      particle%temperature = tabs_LCM%values(i,j,k) + &
+         gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
+      particle%qv = qv_LCM%values(i,j,k)
    end subroutine init_particle_properties
 
    subroutine set_particle_position(i, j, k, seed_id, particle)
@@ -1378,6 +1378,7 @@ contains
          liquid_no_in
       cell_particles(i,j,k)%particles(n)%in_surface_area = 0.0_real64
       cell_particles(i,j,k)%particles(n)%freezing_temperature = 233.15_real64
+      cell_particles(i,j,k)%particles(n)%cold_fraction = 0.0_real64
    end subroutine set_particle_aerosol_state
 
    subroutine initialize_equilibrium_liquid_state(i, j, k)
@@ -1394,8 +1395,8 @@ contains
       real(real64) :: r_aero
       real(real64) :: ss_gb
 
-      cell_qv = host_fields%qv%values(i,j,k)
-      cell_temperature = cell_tabs_lcm(i, j, k)
+      cell_qv = qv_LCM%values(i,j,k)
+      cell_temperature = tabs_LCM%values(i,j,k)
 
       ! Port of SAM-LCM micro_init_particles' five-iteration equilibrium
       ! initialization. The adjusted cell qv/T are local here because attached
@@ -1424,37 +1425,13 @@ contains
 
       do n = 1, cell_particles(i,j,k)%count
          cell_particles(i,j,k)%particles(n)%temperature = &
-            cell_absolute_temperature(i, j, k, cell_temperature)
+            cell_temperature + gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
          cell_particles(i,j,k)%particles(n)%qv = cell_qv
          cell_particles(i,j,k)%particles(n)%eta = &
             cell_qv - qsatw(cell_temperature, host_fields%pressure%values(1,1,k))
          cell_particles(i,j,k)%particles(n)%n_monomer = 1_int64
       enddo
    end subroutine initialize_equilibrium_liquid_state
-
-   real(real64) function cell_tabs_lcm(i, j, k) result(tabs_lcm)
-      integer, intent(in) :: i
-      integer, intent(in) :: j
-      integer, intent(in) :: k
-
-      ! SAM-LCM diagnoses tabs_LCM as liquid-water static energy minus gamaz.
-      tabs_lcm = host_fields%static_energy%values(i,j,k) - cell_gamaz(k)
-   end function cell_tabs_lcm
-
-   real(real64) function cell_absolute_temperature(i, j, k, tabs_lcm) result(temperature)
-      integer, intent(in) :: i
-      integer, intent(in) :: j
-      integer, intent(in) :: k
-      real(real64), intent(in) :: tabs_lcm
-
-      temperature = tabs_lcm + cell_gamaz(k)
-   end function cell_absolute_temperature
-
-   real(real64) function cell_gamaz(k) result(gamaz)
-      integer, intent(in) :: k
-
-      gamaz = gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
-   end function cell_gamaz
 
    real(real64) function particle_aerosol_radius(i, j, k, n) result(r_aero)
       integer, intent(in) :: i

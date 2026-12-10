@@ -2,9 +2,11 @@
 !!
 !! Transported thermodynamic history is supplied by the host before process
 !! calls. Raw process increments are diagnostic state with a separate reset
-!! lifecycle. Host atmospheric fields remain owned by lcm_host_fields.
+!! lifecycle. Working temperature and vapor retain changes between processes;
+!! lcm_coupling populates these arrays from host input before process calls.
 module lcm_microphysics_state
    use iso_fortran_env, only: real64
+   use lcm_types, only: lcm_var_t
    use lcm_config_state, only: config_state
    use lcm_grid_state, only: grid_state
 
@@ -15,17 +17,57 @@ module lcm_microphysics_state
    public :: lcm_set_thermodynamic_history
    public :: lcm_get_cell_mean_history
    public :: lcm_reset_condensation_diagnostics
+   public :: lcm_reset_microphysics_diagnostics
+   public :: diagnostics_ready, diagnostic_step_count, diagnostic_elapsed_time
    public :: lcm_add_condensation_diagnostics
+   public :: condensation_mass, evaporation_mass, activation_weight, deactivation_weight
+   public :: breakup_number, breakup_number_profile
+   public :: coalescence_mass, coal_prof, aut_prof, acc_prof
+   public :: icebreak_number, icebrk_prof
+   public :: aggregation_mass, agg_prof
+   public :: shattering_number, ds_prof
+   public :: d2_number, d2_prof
+   public :: riming_mass, rime_splinter_number, rim_prof, frz_prof, rs_prof
+   public :: tabs_LCM, qv_LCM, absolute_supersaturation, relative_supersaturation, last_temperature
 
    real(real64), allocatable :: transported_temperature(:,:,:)
    real(real64), allocatable :: transported_pressure(:,:,:)
    real(real64), allocatable :: transported_qv(:,:,:)
 
-   ! Raw per-step increments, retained for a future diagnostics/output reader.
+   ! Shared working fields: seed once before processes, then retain their changes.
+   ! TARGET allows output code to reference each complete variable and its metadata.
+   type(lcm_var_t), target :: tabs_LCM = lcm_var_t( &
+      var_name="temperature", long_name="Grid cell air temperature", units="K", &
+      dimensions=[character(len=8) :: "x", "y", "z"])
+   type(lcm_var_t), target :: qv_LCM = lcm_var_t( &
+      var_name="qv", long_name="Water vapor mixing ratio per unit dry-air mass", units="kg kg-1", &
+      dimensions=[character(len=8) :: "x", "y", "z"])
+   real(real64), allocatable :: absolute_supersaturation(:,:,:), relative_supersaturation(:,:,:)
+   real(real64), allocatable :: last_temperature(:,:,:)
+
+   integer, protected, save :: diagnostic_step_count = 0
+   real(real64), protected, save :: diagnostic_elapsed_time = 0.0_real64
+   logical, protected, save :: diagnostics_ready = .false.
+   logical, save :: previous_averaging = .false.
+   integer, save :: previous_interval = 1
+
+   ! Raw cell increments; retained across the averaging window when enabled.
    real(real64), allocatable :: condensation_mass(:,:,:)
    real(real64), allocatable :: evaporation_mass(:,:,:)
    real(real64), allocatable :: activation_weight(:,:,:)
    real(real64), allocatable :: deactivation_weight(:,:,:)
+   ! Raw represented fragment numbers, before volume/timestep normalization.
+   real(real64), allocatable :: breakup_number(:,:,:)
+   real(real64), allocatable :: breakup_number_profile(:)
+   ! Raw processed water masses, matching SAM's coalescence diagnostics.
+   real(real64), allocatable :: coalescence_mass(:,:,:)
+   real(real64), allocatable :: coal_prof(:), aut_prof(:), acc_prof(:)
+   real(real64), allocatable :: icebreak_number(:,:,:), icebrk_prof(:)
+   real(real64), allocatable :: aggregation_mass(:,:,:), agg_prof(:)
+   real(real64), allocatable :: shattering_number(:,:,:), ds_prof(:)
+   real(real64), allocatable :: d2_number(:,:,:), d2_prof(:)
+   real(real64), allocatable :: riming_mass(:,:,:), rime_splinter_number(:,:,:)
+   real(real64), allocatable :: rim_prof(:), frz_prof(:), rs_prof(:)
 
 contains
 
@@ -66,6 +108,36 @@ contains
       endif
       allocate(condensation_mass(nx,ny,nz), evaporation_mass(nx,ny,nz), &
                activation_weight(nx,ny,nz), deactivation_weight(nx,ny,nz))
+      allocate(breakup_number(nx,ny,nz), breakup_number_profile(nz))
+      breakup_number = 0.0_real64
+      breakup_number_profile = 0.0_real64
+      allocate(coalescence_mass(nx,ny,nz), coal_prof(nz), aut_prof(nz), acc_prof(nz))
+      coalescence_mass = 0.0_real64
+      coal_prof = 0.0_real64
+      aut_prof = 0.0_real64
+      acc_prof = 0.0_real64
+      allocate(icebreak_number(nx,ny,nz), icebrk_prof(nz))
+      icebreak_number = 0.0_real64
+      icebrk_prof = 0.0_real64
+      allocate(aggregation_mass(nx,ny,nz), agg_prof(nz))
+      aggregation_mass = 0.0_real64
+      agg_prof = 0.0_real64
+      allocate(shattering_number(nx,ny,nz), ds_prof(nz))
+      shattering_number = 0.0_real64
+      ds_prof = 0.0_real64
+      allocate(d2_number(nx,ny,nz), d2_prof(nz))
+      d2_number = 0.0_real64
+      d2_prof = 0.0_real64
+      allocate(riming_mass(nx,ny,nz), rime_splinter_number(nx,ny,nz), rim_prof(nz), frz_prof(nz), rs_prof(nz))
+      riming_mass = 0.0_real64
+      rime_splinter_number = 0.0_real64
+      rim_prof = 0.0_real64
+      frz_prof = 0.0_real64
+      rs_prof = 0.0_real64
+      tabs_LCM%expected_shape = [nx,ny,nz]
+      qv_LCM%expected_shape = [nx,ny,nz]
+      allocate(tabs_LCM%values(nx,ny,nz), qv_LCM%values(nx,ny,nz), last_temperature(nx,ny,nz), &
+               absolute_supersaturation(nx,ny,nz), relative_supersaturation(nx,ny,nz))
    end subroutine lcm_initialize_microphysics_state
 
    !> Return the host-supplied transported previous state for non-LEM growth.
@@ -80,6 +152,50 @@ contains
       pressure = transported_pressure(i,j,k)
       qv = transported_qv(i,j,k)
    end subroutine lcm_get_cell_mean_history
+
+   !> Start a physics step, retaining cell budgets until their interval ends.
+   subroutine lcm_reset_microphysics_diagnostics(time_step)
+      real(real64), intent(in) :: time_step
+      logical :: new_interval
+
+      if (time_step <= 0.0_real64) error stop 'LCM diagnostic timestep must be positive'
+      new_interval = .not. config_state%avg_micro_flag .or. diagnostic_step_count == 0 .or. &
+         diagnostics_ready .or. (config_state%avg_micro_flag .neqv. previous_averaging) .or. &
+         config_state%nsave3D_mod /= previous_interval
+      if (new_interval) then
+         call lcm_reset_condensation_diagnostics()
+         breakup_number = 0.0_real64
+         coalescence_mass = 0.0_real64
+         icebreak_number = 0.0_real64
+         aggregation_mass = 0.0_real64
+         shattering_number = 0.0_real64
+         d2_number = 0.0_real64
+         riming_mass = 0.0_real64
+         rime_splinter_number = 0.0_real64
+         diagnostic_step_count = 0
+         diagnostic_elapsed_time = 0.0_real64
+      endif
+
+      ! SAM's vertical profiles always describe the current timestep.
+      breakup_number_profile = 0.0_real64
+      coal_prof = 0.0_real64
+      aut_prof = 0.0_real64
+      acc_prof = 0.0_real64
+      icebrk_prof = 0.0_real64
+      agg_prof = 0.0_real64
+      ds_prof = 0.0_real64
+      d2_prof = 0.0_real64
+      rim_prof = 0.0_real64
+      frz_prof = 0.0_real64
+      rs_prof = 0.0_real64
+
+      diagnostic_step_count = diagnostic_step_count + 1
+      diagnostic_elapsed_time = diagnostic_elapsed_time + time_step
+      diagnostics_ready = .not. config_state%avg_micro_flag .or. &
+         diagnostic_step_count == config_state%nsave3D_mod
+      previous_averaging = config_state%avg_micro_flag
+      previous_interval = config_state%nsave3D_mod
+   end subroutine lcm_reset_microphysics_diagnostics
 
    subroutine lcm_reset_condensation_diagnostics()
       if (.not. allocated(condensation_mass)) then

@@ -76,6 +76,7 @@ module lcm_types
       integer :: n_uvw_iteration = 1
       integer :: start_sedimentation = 1
       integer :: start_collection = 1
+      integer :: nsave3D_mod = 1
       integer :: breakup_conserve_mode = 1
       integer :: n_start_source_aero = -1
       integer :: n_end_source_aero = -1
@@ -106,6 +107,7 @@ module lcm_types
       logical :: switch_collection = .true.
       logical :: switch_linear_sampling_collection = .true.
       logical :: switch_breakup = .true.
+      logical :: flag_escapein = .false.
       logical :: switch_analytical_micro = .false.
       logical :: switch_lem_micro = .true.
       logical :: switch_koehler_micro = .true.
@@ -122,12 +124,14 @@ module lcm_types
       logical :: switch_icebreak = .true.
       logical :: switch_rs = .false.
       logical :: switch_ds = .true.
+      logical :: switch_d2 = .false.
       logical :: switch_moving_source = .false.
       logical :: switch_diskice_sizethresh = .true.
       logical :: switch_steady_aerosol = .false.
       logical :: switch_spec_aero = .false.
       logical :: track_some_particles = .false.
       logical :: horiz_average_spec = .true.
+      logical :: avg_micro_flag = .false.
       logical :: start_from_restart = .false.
       real(real64) :: bottom_removal_radius = 1.0e-6_real64
       real :: r_separate_micro = 25.0e-6
@@ -253,6 +257,8 @@ module lcm_types
       real(real64) :: axis_c = 0.0_real64
       real(real64) :: density = 0.0_real64
       real(real64) :: rimed_mass = 0.0_real64
+      ! SAM var(iFF): mass fraction that has ever been frozen.
+      real(real64) :: cold_fraction = 0.0_real64
       real(real64) :: freezing_temperature = 0.0_real64
       real(real64) :: in_surface_area(4) = 0.0_real64
       real(real64) :: aerosol_portions(4) = 0.0_real64

@@ -16,7 +16,7 @@ module lcm_particle_mpi_datatype
    public :: lcm_free_particle_mpi_datatype
    public :: lcm_get_particle_mpi_datatype
 
-   integer, parameter :: particle_message_block_count = 36
+   integer, parameter :: particle_message_block_count = 37
 
    type(MPI_Datatype), save :: particle_message_datatype = MPI_DATATYPE_NULL
    logical, save :: particle_message_datatype_is_initialized = .false.
@@ -81,6 +81,7 @@ contains
       block_types(30:33) = MPI_INTEGER
       block_types(34) = int64_datatype
       block_types(35:36) = MPI_INTEGER
+      block_types(37) = real64_datatype
 
       call component_address(sample(1)%global_i, displacements(1))
       call component_address(sample(1)%global_j, displacements(2))
@@ -118,6 +119,7 @@ contains
       call component_address(sample(1)%particle%n_monomer, displacements(34))
       call component_address(sample(1)%particle%spray_marker, displacements(35))
       call component_address(sample(1)%particle%track_marker, displacements(36))
+      call component_address(sample(1)%particle%cold_fraction, displacements(37))
 
       base_address = displacements(1)
       displacements = displacements - base_address

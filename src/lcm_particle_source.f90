@@ -6,20 +6,20 @@
 !! lcm_particle_state.
 module lcm_particle_source
    use iso_fortran_env, only: int64, real64
+   use lcm_saturation, only: qsatw
    use lcm_config_state, only: config_state
    use lcm_host_fields, only: host_fields
    use lcm_grid_state, only: grid_state
-   use lcm_particle_state, only: cell_particles, cell_absolute_temperature, &
-                                cell_tabs_lcm, ice_freezing_temperature, &
+   use lcm_microphysics_state, only: tabs_LCM, qv_LCM
+   use lcm_particle_state, only: cell_particles, ice_freezing_temperature, &
                                 inverse_error_function_approx, lcm_add_particle, &
                                 lcm_next_particle_id, particle_random_seed_id, &
                                 set_particle_position
    use lcm_parameters, only: molecular_weight_water, pi, rho_liq, rv, &
-                             surface_tension_water
+                             surface_tension_water, gravity, specific_heat_dry_air
    use lcm_types, only: lcm_particle_t, liquid_no_in, &
                         liquid_with_in
    use lcm_random, only: randomu
-   use lcm_saturation, only: qsatw
 
    implicit none
 
@@ -574,8 +574,8 @@ contains
 
       real(real64) :: qsat
 
-      qsat = qsatw(cell_tabs_lcm(i, j, k), host_fields%pressure%values(1,1,k))
-      ss_gb = (host_fields%qv%values(i,j,k) - qsat) / qsat
+      qsat = qsatw(tabs_LCM%values(i,j,k), host_fields%pressure%values(1,1,k))
+      ss_gb = (qv_LCM%values(i,j,k) - qsat) / qsat
       ss_gb = min(ss_gb, -0.01_real64)
    end function source_cell_supersaturation
 
@@ -637,7 +637,7 @@ contains
          particle%mass_water = real(weight, real64) * 4.0_real64 / 3.0_real64 * &
                                pi * rho_liq * &
                                max(source_equilibrium_radius(ss_gb, &
-                                     cell_tabs_lcm(i, j, k), r_aero, &
+                                     tabs_LCM%values(i,j,k), r_aero, &
                                      particle%mass_aero, weight), r_aero)**3
       else if (trim(config_state%type_source) == "seawater") then
          particle%mass_water = real(weight, real64) * 4.0_real64 / 3.0_real64 * &
@@ -652,11 +652,11 @@ contains
 
       particle%aerosol_portions = 0.0_real64
       particle%aerosol_portions(1) = 1.0_real64
-      particle%temperature = cell_absolute_temperature(i, j, k, &
-                                                       cell_tabs_lcm(i, j, k))
-      particle%qv = host_fields%qv%values(i,j,k)
-      particle%eta = host_fields%qv%values(i,j,k) - &
-                     qsatw(cell_tabs_lcm(i, j, k), &
+      particle%temperature = tabs_LCM%values(i,j,k) + &
+         gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
+      particle%qv = qv_LCM%values(i,j,k)
+      particle%eta = qv_LCM%values(i,j,k) - &
+                     qsatw(tabs_LCM%values(i,j,k), &
                                   host_fields%pressure%values(1,1,k))
       particle%particle_type = liquid_no_in
       particle%in_surface_area = 0.0_real64
@@ -744,6 +744,7 @@ contains
       particle%in_surface_area(in_type) = real(weight, real64) * sfc_in
       particle%freezing_temperature = ice_freezing_temperature(in_type, sfc_in, seed_id)
    end subroutine set_source_in_state
+
 
    real(real64) function source_bfactor_coefficient(i_mode) result(coefficient)
       integer, intent(in) :: i_mode

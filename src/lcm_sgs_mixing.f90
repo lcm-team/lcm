@@ -1,18 +1,19 @@
 !> SAM-derived particle-air SGS mixing, independent of host-model modules.
 module lcm_sgs_mixing
  use iso_fortran_env,only:real64
+ use lcm_saturation, only: qsatw
  use ieee_arithmetic,only:ieee_is_finite
  use lcm_grid_state,only:grid_state
  use lcm_host_fields,only:host_fields
  use lcm_parallel_state,only:parallel_state
  use lcm_particle_state,only:cell_particles
- use lcm_microphysics_state,only:lcm_get_cell_mean_history
+ use lcm_microphysics_state,only:qv_LCM,lcm_get_cell_mean_history
  use lcm_parameters,only:fac_cond,molecular_viscosity_air,gravity,specific_heat_dry_air
  use lcm_random,only:lcm_random_uniform
- use lcm_saturation, only: qsatw
  implicit none
  private
  public::lcm_set_lem_environment,lcm_validate_lem_environment,lcm_apply_sgs_mixing
+ public::mix_cell
  public::lem_diffuse_periodic,lem_triplet_map
  real(real64),allocatable:: diffusivity(:,:,:),mixing_length(:,:,:)
  real(real64),allocatable:: total_water(:,:,:),liquid_static_energy(:,:,:)
@@ -86,7 +87,7 @@ contains
   carrier=rho*V/real(Np,real64)
   rl_mean=sum(cell_particles(i,j,k)%particles(1:Np)%mass_water)/(rho*V)
   call lcm_get_cell_mean_history(i,j,k,tprev,pprev,qprev)
-  eta_target=host_fields%qv%values(i,j,k)-qsatw(tprev,pprev)
+  eta_target=qv_LCM%values(i,j,k)-qsatw(tprev,pprev)
   gi=grid_state%grid%global_i_start+i-1;gj=grid_state%grid%global_j_start+j-1
   if(Np>10)then
    allocate(phi(3,Np),nextphi(3,Np),idx(Np),keys(Np))
