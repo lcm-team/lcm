@@ -6,6 +6,7 @@
 !! lcm_coupling populates these arrays from host input before process calls.
 module lcm_microphysics_state
    use iso_fortran_env, only: real64
+   use lcm_types, only: lcm_var_t
    use lcm_config_state, only: config_state
    use lcm_grid_state, only: grid_state
 
@@ -34,7 +35,13 @@ module lcm_microphysics_state
    real(real64), allocatable :: transported_qv(:,:,:)
 
    ! Shared working fields: seed once before processes, then retain their changes.
-   real(real64), allocatable :: tabs_LCM(:,:,:), qv_LCM(:,:,:)
+   ! TARGET allows output code to reference each complete variable and its metadata.
+   type(lcm_var_t), target :: tabs_LCM = lcm_var_t( &
+      var_name="temperature", long_name="Grid cell air temperature", units="K", &
+      dimensions=[character(len=8) :: "x", "y", "z"])
+   type(lcm_var_t), target :: qv_LCM = lcm_var_t( &
+      var_name="qv", long_name="Water vapor mixing ratio per unit dry-air mass", units="kg kg-1", &
+      dimensions=[character(len=8) :: "x", "y", "z"])
    real(real64), allocatable :: absolute_supersaturation(:,:,:), relative_supersaturation(:,:,:)
    real(real64), allocatable :: last_temperature(:,:,:)
 
@@ -127,7 +134,9 @@ contains
       rim_prof = 0.0_real64
       frz_prof = 0.0_real64
       rs_prof = 0.0_real64
-      allocate(tabs_LCM(nx,ny,nz), qv_LCM(nx,ny,nz), last_temperature(nx,ny,nz), &
+      tabs_LCM%expected_shape = [nx,ny,nz]
+      qv_LCM%expected_shape = [nx,ny,nz]
+      allocate(tabs_LCM%values(nx,ny,nz), qv_LCM%values(nx,ny,nz), last_temperature(nx,ny,nz), &
                absolute_supersaturation(nx,ny,nz), relative_supersaturation(nx,ny,nz))
    end subroutine lcm_initialize_microphysics_state
 
