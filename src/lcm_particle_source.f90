@@ -574,8 +574,8 @@ contains
 
       real(real64) :: qsat
 
-      qsat = qsatw(tabs_LCM(i,j,k), host_fields%pressure%values(1,1,k))
-      ss_gb = (qv_LCM(i,j,k) - qsat) / qsat
+      qsat = qsatw(tabs_LCM%values(i,j,k), host_fields%pressure%values(1,1,k))
+      ss_gb = (qv_LCM%values(i,j,k) - qsat) / qsat
       ss_gb = min(ss_gb, -0.01_real64)
    end function source_cell_supersaturation
 
@@ -637,7 +637,7 @@ contains
          particle%mass_water = real(weight, real64) * 4.0_real64 / 3.0_real64 * &
                                pi * rho_liq * &
                                max(source_equilibrium_radius(ss_gb, &
-                                     tabs_LCM(i,j,k), r_aero, &
+                                     tabs_LCM%values(i,j,k), r_aero, &
                                      particle%mass_aero, weight), r_aero)**3
       else if (trim(config_state%type_source) == "seawater") then
          particle%mass_water = real(weight, real64) * 4.0_real64 / 3.0_real64 * &
@@ -652,11 +652,11 @@ contains
 
       particle%aerosol_portions = 0.0_real64
       particle%aerosol_portions(1) = 1.0_real64
-      particle%temperature = tabs_LCM(i,j,k) + &
+      particle%temperature = tabs_LCM%values(i,j,k) + &
          gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
-      particle%qv = qv_LCM(i,j,k)
-      particle%eta = qv_LCM(i,j,k) - &
-                     qsatw(tabs_LCM(i,j,k), &
+      particle%qv = qv_LCM%values(i,j,k)
+      particle%eta = qv_LCM%values(i,j,k) - &
+                     qsatw(tabs_LCM%values(i,j,k), &
                                   host_fields%pressure%values(1,1,k))
       particle%particle_type = liquid_no_in
       particle%in_surface_area = 0.0_real64

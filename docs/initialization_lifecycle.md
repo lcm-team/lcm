@@ -52,6 +52,18 @@ These setters replace the former `lcm_attach_*` APIs; existing host adapters
 must replace attachment at initialization and explicitly send updates each step.
 Units, velocity staggering and physical local-domain shapes are unchanged.
 
+The shared working fields `tabs_LCM` and `qv_LCM` in `lcm_microphysics_state`
+are `lcm_var_t` objects. Their `%values` components hold absolute temperature
+(K) and vapor mixing ratio (kg vapor/kg dry air), respectively, with physical
+dimensions `["x","y","z"]` and local shape `(nx,ny,nz)`. Initialization allocates
+these components; coupling refreshes their values once before processes, which
+then retain each other's changes. Their output names are `temperature` and
+`qv`; names, descriptions, units and dimensions remain unchanged during coupling.
+Both objects have `TARGET` so future output code can reference complete variables,
+including metadata, without copying their arrays. Read the updated values after
+microphysics and before the next host refresh. Host input snapshots remain
+separate; `lcm_couple_to_host` returns the updated thermodynamic state explicitly.
+
 Within each advance, one cell loop applies SGS mixing when enabled, liquid
 condensation/evaporation, and then collision/coalescence. Empty cells are
 skipped. Collection requires `switch_collection` and the internal LCM step

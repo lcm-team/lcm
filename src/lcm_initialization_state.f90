@@ -58,7 +58,7 @@ contains
       call validate_initialization_fields()
       call lcm_initialize_microphysics_state()
       call lcm_couple_from_host()
-      last_temperature = tabs_LCM
+      last_temperature = tabs_LCM%values
 
       if (config_state%start_from_restart) then
          call initialize_lcm_from_restart()

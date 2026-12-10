@@ -88,7 +88,7 @@ contains
       count = cell_particles(i,j,k)%count
       if (count == 0) return
 
-      temperature = tabs_LCM(i,j,k)
+      temperature = tabs_LCM%values(i,j,k)
       pressure = host_fields%pressure%values(1,1,k)
       air_density = host_fields%density%values(1,1,k)
       ! Legacy hosts use the density profile for both purposes. A host supplying
@@ -132,13 +132,13 @@ contains
 
       ! SAM micro_condensation updates the cell after all particle growth.
       dql = sum(cell_particles(i,j,k)%particles(1:count)%mass_water) - water_mass_before
-      qv_LCM(i,j,k) = qv_LCM(i,j,k) - dql / (cell_volume * air_density)
-      tabs_LCM(i,j,k) = tabs_LCM(i,j,k) + fac_cond * dql / (cell_volume * air_density)
-      absolute_supersaturation(i,j,k) = qv_LCM(i,j,k) - &
-         qsatw(tabs_LCM(i,j,k), pressure)
-      last_temperature(i,j,k) = tabs_LCM(i,j,k)
+      qv_LCM%values(i,j,k) = qv_LCM%values(i,j,k) - dql / (cell_volume * air_density)
+      tabs_LCM%values(i,j,k) = tabs_LCM%values(i,j,k) + fac_cond * dql / (cell_volume * air_density)
+      absolute_supersaturation(i,j,k) = qv_LCM%values(i,j,k) - &
+         qsatw(tabs_LCM%values(i,j,k), pressure)
+      last_temperature(i,j,k) = tabs_LCM%values(i,j,k)
       relative_supersaturation(i,j,k) = absolute_supersaturation(i,j,k) / &
-         qsatw(tabs_LCM(i,j,k), pressure)
+         qsatw(tabs_LCM%values(i,j,k), pressure)
    end subroutine micro_condensation_cell
 
    !> Apply cell-mean supersaturation depletion and growth for non-LEM mode.
@@ -179,7 +179,7 @@ contains
          pre_liq = a_liq_pre * 4.0_real64 * pi * c_liq_pre / &
                    (qsatw_pre * dry_air_density * cell_volume)
          tau = 1.0_real64 / (pre_liq * dsd_liq)
-         eta_dyn = qv_LCM(i,j,k) - qsatw(temperature, pressure)
+         eta_dyn = qv_LCM%values(i,j,k) - qsatw(temperature, pressure)
          eta_last = previous_qv - qsatw(previous_temperature, previous_pressure)
          forcing = (eta_dyn - eta_last) / time_step
          mean_absolute_supersaturation = mean_supersaturation( &

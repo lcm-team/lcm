@@ -19,15 +19,15 @@ contains
       integer :: i, j, k
       real(real64) :: qsat, gamaz
 
-      if (.not. allocated(tabs_LCM)) error stop 'LCM thermodynamic fields have not been allocated'
-      qv_LCM(:,:,:) = host_fields%qv%values
-      do k = 1, size(tabs_LCM,3)
+      if (.not. allocated(tabs_LCM%values)) error stop 'LCM thermodynamic fields have not been allocated'
+      qv_LCM%values(:,:,:) = host_fields%qv%values
+      do k = 1, size(tabs_LCM%values,3)
          gamaz = gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
-         tabs_LCM(:,:,k) = host_fields%static_energy%values(:,:,k) - gamaz
-         do j = 1, size(tabs_LCM,2)
-            do i = 1, size(tabs_LCM,1)
-               qsat = qsatw(tabs_LCM(i,j,k), host_fields%pressure%values(1,1,k))
-               absolute_supersaturation(i,j,k) = qv_LCM(i,j,k) - qsat
+         tabs_LCM%values(:,:,k) = host_fields%static_energy%values(:,:,k) - gamaz
+         do j = 1, size(tabs_LCM%values,2)
+            do i = 1, size(tabs_LCM%values,1)
+               qsat = qsatw(tabs_LCM%values(i,j,k), host_fields%pressure%values(1,1,k))
+               absolute_supersaturation(i,j,k) = qv_LCM%values(i,j,k) - qsat
                relative_supersaturation(i,j,k) = absolute_supersaturation(i,j,k) / qsat
             enddo
          enddo
@@ -41,16 +41,16 @@ contains
       integer :: k
       real(real64) :: gamaz
 
-      if (.not. allocated(tabs_LCM)) error stop 'LCM thermodynamic fields have not been allocated'
-      if (any(shape(static_energy) /= shape(tabs_LCM)) .or. &
-          any(shape(qv) /= shape(qv_LCM))) then
+      if (.not. allocated(tabs_LCM%values)) error stop 'LCM thermodynamic fields have not been allocated'
+      if (any(shape(static_energy) /= shape(tabs_LCM%values)) .or. &
+          any(shape(qv) /= shape(qv_LCM%values))) then
          error stop 'LCM thermodynamic output shape does not match the local grid'
       endif
-      do k = 1, size(tabs_LCM,3)
+      do k = 1, size(tabs_LCM%values,3)
          gamaz = gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
-         static_energy(:,:,k) = tabs_LCM(:,:,k) + gamaz
+         static_energy(:,:,k) = tabs_LCM%values(:,:,k) + gamaz
       enddo
-      qv(:,:,:) = qv_LCM
+      qv(:,:,:) = qv_LCM%values
    end subroutine lcm_couple_to_host
 
 end module lcm_coupling

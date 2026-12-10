@@ -13,6 +13,7 @@ The tests are grouped by the behavior they verify.
 | `test_particle_source` | Particle source creation |
 | `test_lcm_advance_microphysics` | Cell-wise SGS/growth/collision order, collection gates, diagnostic resets, water conservation, and rejection of unported ice physics |
 | `test_diagnostic_averaging` | Multi-step raw cell budgets, per-step profiles, elapsed-time tracking, and interval changes |
+| `test_condensation_growth_options` | Growth options, shared temperature/vapor lifecycle, and working-field metadata with live output references |
 | `test_minimal_les_host_*` | Host coupling, cell crossing, and physical boundary behavior |
 
 ## Unit tests

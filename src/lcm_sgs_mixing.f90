@@ -87,7 +87,7 @@ contains
   carrier=rho*V/real(Np,real64)
   rl_mean=sum(cell_particles(i,j,k)%particles(1:Np)%mass_water)/(rho*V)
   call lcm_get_cell_mean_history(i,j,k,tprev,pprev,qprev)
-  eta_target=qv_LCM(i,j,k)-qsatw(tprev,pprev)
+  eta_target=qv_LCM%values(i,j,k)-qsatw(tprev,pprev)
   gi=grid_state%grid%global_i_start+i-1;gj=grid_state%grid%global_j_start+j-1
   if(Np>10)then
    allocate(phi(3,Np),nextphi(3,Np),idx(Np),keys(Np))

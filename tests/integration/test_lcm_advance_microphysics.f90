@@ -168,7 +168,7 @@ contains
          call require(sum(coalescence_mass(:,:,1)) > 0, 'cell diagnostics retain previous step')
          call require(all(coal_prof == 0), 'profiles reset every step')
       endif
-      call require(tabs_LCM(i,j,1) > temperature, 'condensation heats current cell before collision')
+      call require(tabs_LCM%values(i,j,1) > temperature, 'condensation heats current cell before collision')
       if (lem) call require(all(cell_particles(i,j,1)%particles(1:cell_particles(i,j,1)%count)%cell_particle_index <= &
                                 cell_particles(i,j,1)%count), 'SGS mixing runs before collision')
       if (lem) then
@@ -181,7 +181,7 @@ contains
          enddo
       endif
       if (collision_calls == 1) then
-         call near(tabs_LCM(2,1,1), temperature, 'next cell has not condensed yet')
+         call near(tabs_LCM%values(2,1,1), temperature, 'next cell has not condensed yet')
          if (lem) call require(all(cell_particles(2,1,1)%particles(1:cell_particles(2,1,1)%count)%cell_particle_index > 100), &
                                'next cell has not mixed yet')
       else if (collision_calls == 2 .and. .not. lem) then
@@ -245,7 +245,7 @@ contains
       integer :: k
       working_water_budget=particle_water()
       do k=1,2
-         working_water_budget=working_water_budget+sum(qv_LCM(:,:,k))* &
+         working_water_budget=working_water_budget+sum(qv_LCM%values(:,:,k))* &
             minimal_host_dx*minimal_host_dy*minimal_host_dz(k)*minimal_host_density(k)
       enddo
    end function

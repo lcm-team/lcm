@@ -888,9 +888,9 @@ contains
       seed_id = particle_random_seed_id()
       call set_particle_position(i, j, k, seed_id, particle)
       particle%w_sedi = 0.0_real64
-      particle%temperature = tabs_LCM(i,j,k) + &
+      particle%temperature = tabs_LCM%values(i,j,k) + &
          gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
-      particle%qv = qv_LCM(i,j,k)
+      particle%qv = qv_LCM%values(i,j,k)
    end subroutine init_particle_properties
 
    subroutine set_particle_position(i, j, k, seed_id, particle)
@@ -1395,8 +1395,8 @@ contains
       real(real64) :: r_aero
       real(real64) :: ss_gb
 
-      cell_qv = qv_LCM(i,j,k)
-      cell_temperature = tabs_LCM(i,j,k)
+      cell_qv = qv_LCM%values(i,j,k)
+      cell_temperature = tabs_LCM%values(i,j,k)
 
       ! Port of SAM-LCM micro_init_particles' five-iteration equilibrium
       ! initialization. The adjusted cell qv/T are local here because attached
