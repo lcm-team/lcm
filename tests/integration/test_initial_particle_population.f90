@@ -1,6 +1,6 @@
 program test_initial_particle_population
    use iso_fortran_env, only: int64, real64
-   use lcm_host_interface, only: host_fields, lcm_set_field, lcm_set_thermodynamic_history, lcm_config_t, lcm_grid_t, &
+   use lcm_host_interface, only: fields, lcm_set_field, lcm_set_thermodynamic_history, lcm_config_t, lcm_grid_t, &
                                  lcm_init_config, lcm_init_grid,             &
                                  lcm_initialize, lcm_set_config, lcm_set_grid
    use lcm_initialization_state, only: lcm_initial_particle_count_global, &
@@ -63,13 +63,13 @@ program test_initial_particle_population
    pressure = [100000.0_real64, 99000.0_real64, 98000.0_real64]
    density = [1.2_real64, 1.1_real64, 1.0_real64]
 
-   call lcm_set_field(host_fields%u, u)
-   call lcm_set_field(host_fields%v, v)
-   call lcm_set_field(host_fields%w, w)
-   call lcm_set_field(host_fields%static_energy, static_energy)
-   call lcm_set_field(host_fields%qv, qv)
-   call lcm_set_field(host_fields%pressure, reshape(pressure, [1,1,size(pressure)]))
-   call lcm_set_field(host_fields%density, reshape(density, [1,1,size(density)]))
+   call lcm_set_field(fields%u, u)
+   call lcm_set_field(fields%v, v)
+   call lcm_set_field(fields%w, w)
+   call lcm_set_field(fields%static_energy_host, static_energy)
+   call lcm_set_field(fields%qv_host, qv)
+   call lcm_set_field(fields%pressure, reshape(pressure, [1,1,size(pressure)]))
+   call lcm_set_field(fields%density, reshape(density, [1,1,size(density)]))
       call lcm_set_thermodynamic_history(temperature, &
          spread(spread(pressure, 1, ny_local), 1, nx_local), qv)
    call lcm_initialize()

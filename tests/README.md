@@ -12,6 +12,7 @@ The tests are grouped by the behavior they verify.
 | `test_particle_exchange_mpi_edge_cases` | Empty exchange, one-sided traffic, ownership, and conservation |
 | `test_lcm_advance_particle_exchange_mpi` | Particle exchange through the full `lcm_advance` path |
 | `test_particle_source` | Particle source creation |
+| `test_condensation_growth_options` | Growth response, shared working-field feedback, metadata, live field references and independent reset/refresh lifecycles |
 | `test_minimal_les_host_*` | Host coupling, cell crossing, and physical boundary behavior |
 
 ## Unit tests

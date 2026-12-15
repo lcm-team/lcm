@@ -2,9 +2,11 @@
 !!
 !! Transported thermodynamic history is supplied by the host before process
 !! calls. Raw process increments are diagnostic state with a separate reset
-!! lifecycle. Host atmospheric fields remain owned by lcm_host_fields.
+!! lifecycle. All field arrays and their metadata are owned by lcm_fields;
+!! this module manages the history and diagnostic lifecycle.
 module lcm_microphysics_state
    use iso_fortran_env, only: real64
+   use lcm_fields, only: fields, lcm_set_field
    use lcm_config_state, only: config_state
    use lcm_grid_state, only: grid_state
 
@@ -16,16 +18,6 @@ module lcm_microphysics_state
    public :: lcm_get_cell_mean_history
    public :: lcm_reset_condensation_diagnostics
    public :: lcm_add_condensation_diagnostics
-
-   real(real64), allocatable :: transported_temperature(:,:,:)
-   real(real64), allocatable :: transported_pressure(:,:,:)
-   real(real64), allocatable :: transported_qv(:,:,:)
-
-   ! Raw per-step increments, retained for a future diagnostics/output reader.
-   real(real64), allocatable :: condensation_mass(:,:,:)
-   real(real64), allocatable :: evaporation_mass(:,:,:)
-   real(real64), allocatable :: activation_weight(:,:,:)
-   real(real64), allocatable :: deactivation_weight(:,:,:)
 
 contains
 
@@ -42,30 +34,31 @@ contains
           any(shape(qv) /= local_shape)) then
          error stop 'LCM thermodynamic history field shape does not match the grid'
       endif
-      if (.not. allocated(transported_temperature)) allocate(transported_temperature, mold=temperature)
-      transported_temperature = temperature
-      if (.not. allocated(transported_pressure)) allocate(transported_pressure, mold=pressure)
-      transported_pressure = pressure
-      if (.not. allocated(transported_qv)) allocate(transported_qv, mold=qv)
-      transported_qv = qv
+      call lcm_set_field(fields%transported_temperature, temperature)
+      call lcm_set_field(fields%transported_pressure, pressure)
+      call lcm_set_field(fields%transported_qv, qv)
    end subroutine lcm_set_thermodynamic_history
 
    !> Allocate process history and diagnostic accumulators during LCM init.
    subroutine lcm_initialize_microphysics_state()
       integer :: nx, ny, nz
 
-      if (allocated(condensation_mass)) then
+      if (allocated(fields%condensation_mass%values)) then
          error stop 'LCM microphysics state has already been initialized'
       endif
 
       nx = grid_state%grid%nx_local
       ny = grid_state%grid%ny_local
       nz = grid_state%grid%nz
-      if (.not. config_state%switch_lem_micro .and. .not. allocated(transported_temperature)) then
+      if (.not. config_state%switch_lem_micro .and. .not. allocated(fields%transported_temperature%values)) then
          error stop 'LCM non-LEM microphysics requires transported thermodynamic history'
       endif
-      allocate(condensation_mass(nx,ny,nz), evaporation_mass(nx,ny,nz), &
-               activation_weight(nx,ny,nz), deactivation_weight(nx,ny,nz))
+      allocate(fields%condensation_mass%values(nx,ny,nz), fields%evaporation_mass%values(nx,ny,nz), &
+               fields%activation_weight%values(nx,ny,nz), fields%deactivation_weight%values(nx,ny,nz))
+      allocate(fields%tabs_LCM%values(nx,ny,nz), fields%qv_LCM%values(nx,ny,nz), &
+               fields%absolute_supersaturation%values(nx,ny,nz), fields%relative_supersaturation%values(nx,ny,nz), &
+               fields%last_temperature%values(nx,ny,nz))
+      call lcm_reset_condensation_diagnostics()
    end subroutine lcm_initialize_microphysics_state
 
    !> Return the host-supplied transported previous state for non-LEM growth.
@@ -73,22 +66,22 @@ contains
       integer, intent(in) :: i, j, k
       real(real64), intent(out) :: temperature, pressure, qv
 
-      if (.not. allocated(transported_temperature)) then
+      if (.not. allocated(fields%transported_temperature%values)) then
          error stop 'LCM non-LEM microphysics requires transported thermodynamic history'
       endif
-      temperature = transported_temperature(i,j,k)
-      pressure = transported_pressure(i,j,k)
-      qv = transported_qv(i,j,k)
+      temperature = fields%transported_temperature%values(i,j,k)
+      pressure = fields%transported_pressure%values(i,j,k)
+      qv = fields%transported_qv%values(i,j,k)
    end subroutine lcm_get_cell_mean_history
 
    subroutine lcm_reset_condensation_diagnostics()
-      if (.not. allocated(condensation_mass)) then
+      if (.not. allocated(fields%condensation_mass%values)) then
          error stop 'LCM microphysics diagnostics have not been allocated'
       endif
-      condensation_mass = 0.0_real64
-      evaporation_mass = 0.0_real64
-      activation_weight = 0.0_real64
-      deactivation_weight = 0.0_real64
+      fields%condensation_mass%values = 0.0_real64
+      fields%evaporation_mass%values = 0.0_real64
+      fields%activation_weight%values = 0.0_real64
+      fields%deactivation_weight%values = 0.0_real64
    end subroutine lcm_reset_condensation_diagnostics
 
    subroutine lcm_add_condensation_diagnostics(i, j, k, condensation, &
@@ -97,18 +90,18 @@ contains
       real(real64), intent(in) :: condensation, evaporation
       real(real64), intent(in) :: activation, deactivation
 
-      if (.not. allocated(condensation_mass)) then
+      if (.not. allocated(fields%condensation_mass%values)) then
          error stop 'LCM microphysics diagnostics have not been allocated'
       endif
-      if (i < 1 .or. i > size(condensation_mass,1) .or. &
-          j < 1 .or. j > size(condensation_mass,2) .or. &
-          k < 1 .or. k > size(condensation_mass,3)) then
+      if (i < 1 .or. i > size(fields%condensation_mass%values,1) .or. &
+          j < 1 .or. j > size(fields%condensation_mass%values,2) .or. &
+          k < 1 .or. k > size(fields%condensation_mass%values,3)) then
          error stop 'LCM microphysics diagnostic index is outside the local grid'
       endif
-      condensation_mass(i,j,k) = condensation_mass(i,j,k) + condensation
-      evaporation_mass(i,j,k) = evaporation_mass(i,j,k) + evaporation
-      activation_weight(i,j,k) = activation_weight(i,j,k) + activation
-      deactivation_weight(i,j,k) = deactivation_weight(i,j,k) + deactivation
+      fields%condensation_mass%values(i,j,k) = fields%condensation_mass%values(i,j,k) + condensation
+      fields%evaporation_mass%values(i,j,k) = fields%evaporation_mass%values(i,j,k) + evaporation
+      fields%activation_weight%values(i,j,k) = fields%activation_weight%values(i,j,k) + activation
+      fields%deactivation_weight%values(i,j,k) = fields%deactivation_weight%values(i,j,k) + deactivation
    end subroutine lcm_add_condensation_diagnostics
 
 end module lcm_microphysics_state

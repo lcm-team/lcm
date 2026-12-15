@@ -6,8 +6,9 @@
 module lcm_initialization_state
    use iso_fortran_env, only: int64
    use lcm_config_state, only: config_is_set, config_state
-   use lcm_host_fields, only: host_fields
+   use lcm_fields, only: fields
    use lcm_microphysics_state, only: lcm_initialize_microphysics_state
+   use lcm_coupling, only: lcm_couple_from_host
    use lcm_grid_state, only: grid_state
    use lcm_particle_state, only: lcm_allocate_particle_cells, &
                                  lcm_initialize_computational_particles
@@ -56,6 +57,8 @@ contains
       endif
       call validate_initialization_fields()
       call lcm_initialize_microphysics_state()
+      call lcm_couple_from_host()
+      fields%last_temperature%values = fields%tabs_LCM%values
 
       if (config_state%start_from_restart) then
          call initialize_lcm_from_restart()
@@ -98,14 +101,14 @@ contains
    end subroutine validate_runtime_configuration_inputs
 
    subroutine validate_initialization_fields()
-      call require_supplied_field(allocated(host_fields%u%values), "u")
-      call require_supplied_field(allocated(host_fields%v%values), "v")
-      call require_supplied_field(allocated(host_fields%w%values), "w")
-      call require_supplied_field(allocated(host_fields%static_energy%values), &
+      call require_supplied_field(allocated(fields%u%values), "u")
+      call require_supplied_field(allocated(fields%v%values), "v")
+      call require_supplied_field(allocated(fields%w%values), "w")
+      call require_supplied_field(allocated(fields%static_energy_host%values), &
                                   "static_energy")
-      call require_supplied_field(allocated(host_fields%qv%values), "qv")
-      call require_supplied_field(allocated(host_fields%pressure%values), "pressure")
-      call require_supplied_field(allocated(host_fields%density%values), "density")
+      call require_supplied_field(allocated(fields%qv_host%values), "qv")
+      call require_supplied_field(allocated(fields%pressure%values), "pressure")
+      call require_supplied_field(allocated(fields%density%values), "density")
    end subroutine validate_initialization_fields
 
    subroutine require_supplied_field(is_supplied, field_name)

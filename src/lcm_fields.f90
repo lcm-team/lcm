@@ -1,0 +1,60 @@
+!> LCM-owned input, working and diagnostic fields with their common metadata.
+module lcm_fields
+   use iso_fortran_env, only: real64
+   use lcm_types, only: lcm_var_t, lcm_fields_t
+
+   implicit none
+   private
+
+   public :: fields
+   public :: lcm_set_field
+   public :: lcm_configure_field_shapes
+
+   ! The single owner. TARGET lets external registries reference complete members.
+   ! Values remain allocatable and are never owned by an output registry.
+   type(lcm_fields_t), target, save :: fields
+
+contains
+
+   !> Define local storage shapes during grid setup; allocate no values.
+   subroutine lcm_configure_field_shapes(nx, ny, nz)
+      integer, intent(in) :: nx, ny, nz
+
+      fields%u%expected_shape = [nx+1,ny,nz]
+      fields%v%expected_shape = [nx,ny+1,nz]
+      fields%w%expected_shape = [nx,ny,nz+1]
+      fields%static_energy_host%expected_shape = [nx,ny,nz]
+      fields%qv_host%expected_shape = [nx,ny,nz]
+      fields%cloud_liquid%expected_shape = [nx,ny,nz]
+      fields%dry_air_density%expected_shape = [nx,ny,nz]
+      fields%pressure%expected_shape = [1,1,nz]
+      fields%density%expected_shape = [1,1,nz]
+      fields%tabs_LCM%expected_shape = [nx,ny,nz]
+      fields%qv_LCM%expected_shape = [nx,ny,nz]
+      fields%absolute_supersaturation%expected_shape = [nx,ny,nz]
+      fields%relative_supersaturation%expected_shape = [nx,ny,nz]
+      fields%last_temperature%expected_shape = [nx,ny,nz]
+      fields%transported_temperature%expected_shape = [nx,ny,nz]
+      fields%transported_pressure%expected_shape = [nx,ny,nz]
+      fields%transported_qv%expected_shape = [nx,ny,nz]
+      fields%condensation_mass%expected_shape = [nx,ny,nz]
+      fields%evaporation_mass%expected_shape = [nx,ny,nz]
+      fields%activation_weight%expected_shape = [nx,ny,nz]
+      fields%deactivation_weight%expected_shape = [nx,ny,nz]
+   end subroutine lcm_configure_field_shapes
+
+   !> Copy one explicitly selected variable into LCM-owned storage.
+   !! Its expected shape must be configured before the first copy.
+   !! Only values are updated; metadata and the allocated shape are preserved.
+   subroutine lcm_set_field(variable, field)
+      type(lcm_var_t), intent(inout) :: variable
+      real(real64), intent(in) :: field(:,:,:)
+
+      if (any(shape(field) /= variable%expected_shape)) then
+         error stop "LCM " // trim(variable%var_name) // " field shape does not match its configured size"
+      endif
+      if (.not. allocated(variable%values)) allocate(variable%values, mold=field)
+      variable%values(:,:,:) = field
+   end subroutine lcm_set_field
+
+end module lcm_fields

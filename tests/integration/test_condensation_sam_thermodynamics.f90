@@ -3,6 +3,7 @@
 ! of the entire solver to the original SAM micro_condensation implementation.
 program test_condensation_sam_thermodynamics
    use iso_fortran_env, only: real64, int64
+   use lcm_coupling, only: lcm_couple_from_host
    use lcm_diffusional_growth, only: lcm_apply_diffusional_growth
    use lcm_host_interface, only: lcm_set_config, lcm_set_thermodynamic_history
    use lcm_saturation, only: qsatw
@@ -55,6 +56,7 @@ program test_condensation_sam_thermodynamics
       particle%qv=q
       particle%eta=q-qsatw(t,p)
       call lcm_add_particle(1,1,1,particle)
+      call lcm_couple_from_host()
       call lcm_apply_diffusional_growth(0.5_real64,minimal_host_config%nstep_lcm_init+1)
       final_mass=cell_particles(1,1,1)%particles(1)%mass_water/real(weight,real64)
       call near(final_mass,expected_mass,'SAM-thermodynamics growth baseline')

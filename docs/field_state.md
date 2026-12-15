@@ -1,0 +1,102 @@
+# Unified LCM field state
+
+`lcm_var_t` represents one owned real-valued field and its metadata. The
+`lcm_fields_t` type contains named variables, and `lcm_fields` owns one public
+`fields` instance. Physics and host adapters refer to those same objects.
+There is no second collection of owned copies for output.
+
+## Variable contract
+
+Each variable has `values`, `var_name`, `long_name`, `units`, `dimensions`,
+`expected_shape` and `coupling_way`. Metadata exists before values are allocated.
+The grid setup configures expected shapes without allocating field arrays.
+`allocated(variable%values)` indicates whether storage has been supplied or
+initialized; a default or unallocated variable is not a computed diagnostic.
+
+Storage is rank three. Volume fields use `(nx,ny,nz)`; staggered velocities
+retain the extra face on their staggered axis. Vertical input profiles use
+`(1,1,nz)` with dimensions `["","","z"]`. A future horizontal surface field
+can use `(nx,ny,1)` with dimensions `["x","y",""]`. Empty dimension names
+identify singleton storage axes, not physical file dimensions.
+
+The public named constants describe host exchange:
+
+| Constant | Meaning |
+| --- | --- |
+| `lcm_coupling_none` | No host exchange is designated. File output is still possible. |
+| `lcm_coupling_in` | Supplied by the host. |
+| `lcm_coupling_out` | Computed by LCM and available to the host. |
+| `lcm_coupling_inout` | Supplied by the host and subsequently returned after updates. |
+
+These are descriptive metadata. They do not execute coupling, decide file-output
+selection, classify a quantity as prognostic/diagnostic, or reset storage.
+`lcm_set_field` copies an explicitly selected variable after checking its
+configured shape. It preserves all metadata and existing storage. Host arrays
+need no `TARGET` attribute and may be temporary or noncontiguous sections.
+Coupling policy can be configured at setup for the selected host adapter.
+
+## Distinct states in one container
+
+| Members | Meaning and lifecycle |
+| --- | --- |
+| `u`, `v`, `w`, `pressure`, `density`, `dry_air_density`, `cloud_liquid` | Host input snapshots with the existing units and staggering. |
+| `qv_host`, `static_energy_host` | Current host vapor and dry static energy inputs. |
+| `qv_LCM`, `tabs_LCM` | Shared working vapor and absolute temperature, initialized from the inputs and updated by microphysics. |
+| `absolute_supersaturation`, `relative_supersaturation`, `last_temperature` | Working thermodynamic diagnostics/history updated with the microphysics state. |
+| `transported_temperature`, `transported_pressure`, `transported_qv` | Separately supplied, advected previous state for non-LEM growth. |
+| `condensation_mass`, `evaporation_mass`, `activation_weight`, `deactivation_weight` | Raw diagnostic increments with a separate reset lifecycle. |
+
+The host energy input is dry static energy in temperature units (K), not
+absolute temperature. Working temperature is `tabs_LCM = static_energy_host -
+g*z/cp`. Feedback performs the inverse conversion. Vapor is kg vapor/kg dry air.
+The separate input/output objects give the vapor exchange an overall in/out
+behavior while preserving the original host snapshot.
+
+`lcm_initialize` allocates working fields and the condensation diagnostics,
+seeds the working values and initializes last temperature. Each `lcm_advance`
+refreshes working state once before processes. Condensation then retains its
+bulk vapor consumption and latent heating in the shared working fields; these
+already-reviewed updates and the coupling boundary are extracted from PR #94.
+The liquid droplet-growth equations are unchanged. Direct process callers
+explicitly call `lcm_couple_from_host` once before their process sequence.
+
+`lcm_couple_from_host` changes working thermodynamics without resetting raw
+diagnostic totals or replacing transported history. The diagnostic reset routine
+changes only the four condensation diagnostic arrays, even if a diagnostic's
+coupling direction is configured as `out`. `lcm_couple_to_host` returns the
+updated energy/vapor into separate arrays; the host adapter applies the result.
+
+## Contract for an external output registry
+
+The single `fields` instance has `TARGET`. An external registry can hold a
+`type(lcm_var_t), pointer` to a complete member such as `fields%qv_LCM` or
+`fields%condensation_mass`. It can read both the metadata and the current
+`%values` without owning another array. The pointed-to module objects remain
+alive; values must be allocated before reading. References to complete members
+continue to see in-place process and coupling updates.
+
+Write working thermodynamic results after physics and before the next refresh.
+References are live views, not snapshots of previous timesteps. Raw diagnostic
+mass is in kg; evaporation retains its existing signed (negative) mass changes.
+Represented activation/deactivation counts are dimensionless numbers. A rate or averaged output requires its own normalization and time
+meaning; output conversion must not overwrite raw state. Registry construction,
+selection, MPI output and NetCDF writing belong to the separate output work.
+
+## Migration and branch boundaries
+
+The host-facing module now exports `fields` and `lcm_fields_t`. Replace
+`host_fields%qv` with `fields%qv_host`, `host_fields%static_energy` with
+`fields%static_energy_host`, and other `host_fields%name` accesses with
+`fields%name`. The owning module is `lcm_fields`, replacing `lcm_host_fields`.
+The setter retains its existing `lcm_set_field(variable, values)` interface.
+
+Standalone processes use `fields%qv_LCM%values` and
+`fields%tabs_LCM%values`. Particle initialization/source conversion helpers are
+replaced by the same explicit arithmetic already used on the collision branch.
+
+This foundation is based on main and includes the diagnostics already present
+there. The collision/sedimentation procedures, diagnostic averaging, and their
+additional fields remain in PRs #94 and #102. When those branches are migrated
+after review, their field arrays become additional `lcm_var_t` members with
+their existing shapes, raw units and reset/accumulation behavior. Their physics
+ports must not be copied wholesale into this foundation branch.
