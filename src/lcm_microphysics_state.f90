@@ -18,6 +18,7 @@ module lcm_microphysics_state
    public :: lcm_get_cell_mean_history
    public :: lcm_reset_condensation_diagnostics
    public :: lcm_add_condensation_diagnostics
+   public :: lcm_calc_diag_field
 
 contains
 
@@ -48,6 +49,7 @@ contains
       if (.not. config_state%switch_lem_micro .and. .not. allocated(fields%transported_temperature%values)) then
          error stop 'LCM non-LEM microphysics requires transported thermodynamic history'
       endif
+
       call lcm_allocate_field(fields%condensation_mass)
       call lcm_allocate_field(fields%evaporation_mass)
       call lcm_allocate_field(fields%activation_weight)

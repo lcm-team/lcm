@@ -1,5 +1,5 @@
 module lcm_types
-   use iso_fortran_env, only: int64, real64
+   use iso_fortran_env, only: int64, real64, real32
 
    implicit none
 
@@ -7,9 +7,12 @@ module lcm_types
 
    public :: lcm_grid_t
    public :: lcm_config_t
+   public :: lcm_output_t
    public :: lcm_var_t
    public :: lcm_fields_t
    public :: lcm_coupling_none, lcm_coupling_in, lcm_coupling_out, lcm_coupling_inout
+   public :: lcm_diag_fields_t
+   public :: lcm_list_fields_t
    public :: lcm_particle_t
    public :: liquid_no_in
    public :: liquid_with_in
@@ -66,8 +69,15 @@ module lcm_types
       integer :: global_j_start = 0
 
       integer :: y_dimension = 1
-
    end type lcm_grid_t
+
+   type :: lcm_output_t
+      logical           :: switch
+      real(real32)      :: dt
+      character(len=5)  :: filename_type
+      character(len=30) :: variables(50)
+      character(len=30) :: groups(10)
+   end type lcm_output_t
 
    type :: lcm_config_t
       integer :: np_xy = 50
@@ -175,6 +185,10 @@ module lcm_types
       character(len=10) :: habitparam = 'Chen'
       character(len=10) :: ds_param = 'Phillips'
       character(len=8) :: icebreak_param = 'Phillips'
+      type(lcm_output_t) :: out3d_fast = lcm_output_t(switch=.false., dt=600., filename_type='hms', variables='', groups='')
+      type(lcm_output_t) :: out3d_slow = lcm_output_t(switch=.false., dt=600., filename_type='hms', variables='', groups='')
+      type(lcm_output_t) :: out2d_fast = lcm_output_t(switch=.false., dt=600., filename_type='hms', variables='', groups='')
+      type(lcm_output_t) :: out2d_slow = lcm_output_t(switch=.false., dt=600., filename_type='hms', variables='', groups='')
    end type lcm_config_t
 
    ! Coupling direction describes host exchange, independently of file output.
@@ -186,6 +200,7 @@ module lcm_types
    !> Owned values with their physical description and host-exchange direction.
    type :: lcm_var_t
       real(real64), allocatable :: values(:,:,:)
+      real(real32), allocatable :: values_nodewise_agg(:,:,:)  ! used only in output routine, outside of that unallocated
       character(len=64) :: var_name = ''
       character(len=120) :: long_name = ''
       character(len=32) :: units = ''
@@ -291,6 +306,16 @@ module lcm_types
          long_name="Raw represented number of deactivated droplets during the diagnostic step", units="1", &
          dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
    end type lcm_fields_t
+
+   type :: lcm_diag_fields_t
+      type(lcm_var_t) :: temp = lcm_var_t( &
+         var_name='temperature', long_name='Air temperature', units='K', &
+         dimensions=[character(len=8) :: 'x', 'y', 'z'])
+   end type lcm_diag_fields_t
+
+   type :: lcm_list_fields_t
+      type(lcm_var_t), pointer :: p => null()
+   end type lcm_list_fields_t
 
    type :: lcm_particle_t
       ! SAM-LCM ivar(iA), ivar(iID), and ivar(iTYPE).

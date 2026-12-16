@@ -1,19 +1,24 @@
 !> LCM-owned input, working and diagnostic fields with their common metadata.
 module lcm_fields
    use iso_fortran_env, only: real64
-   use lcm_types, only: lcm_var_t, lcm_fields_t
+   use lcm_types, only: lcm_var_t, lcm_fields_t, lcm_list_fields_t
 
    implicit none
    private
 
    public :: fields
+   public :: list_fields
    public :: lcm_allocate_field
    public :: lcm_set_field
    public :: lcm_configure_field_shapes
+   public :: lcm_point_list_fields
 
    ! The single owner. TARGET lets external registries reference complete members.
    ! Values remain allocatable and are never owned by an output registry.
    type(lcm_fields_t), target, save :: fields
+
+   ! List of individual fields for looping & var_name searching
+   type(lcm_list_fields_t) :: list_fields(9)
 
 contains
 
@@ -44,6 +49,10 @@ contains
       fields%activation_weight%expected_shape = [nx,ny,nz]
       fields%deactivation_weight%expected_shape = [nx,ny,nz]
    end subroutine lcm_configure_field_shapes
+
+   subroutine lcm_point_list_fields()
+      list_fields(1)%p => fields%u
+   end subroutine lcm_point_list_fields
 
    !> Allocate from the configured shape, or validate and retain existing storage.
    !! initial_value is applied only to newly allocated values. Repeated calls
