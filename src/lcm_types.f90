@@ -77,6 +77,7 @@ module lcm_types
       integer :: n_uvw_iteration = 1
       integer :: start_sedimentation = 1
       integer :: start_collection = 1
+      integer :: nsave3D_mod = 1
       integer :: breakup_conserve_mode = 1
       integer :: n_start_source_aero = -1
       integer :: n_end_source_aero = -1
@@ -107,6 +108,7 @@ module lcm_types
       logical :: switch_collection = .true.
       logical :: switch_linear_sampling_collection = .true.
       logical :: switch_breakup = .true.
+      logical :: flag_escapein = .false.
       logical :: switch_analytical_micro = .false.
       logical :: switch_lem_micro = .true.
       logical :: switch_koehler_micro = .true.
@@ -123,12 +125,14 @@ module lcm_types
       logical :: switch_icebreak = .true.
       logical :: switch_rs = .false.
       logical :: switch_ds = .true.
+      logical :: switch_d2 = .false.
       logical :: switch_moving_source = .false.
       logical :: switch_diskice_sizethresh = .true.
       logical :: switch_steady_aerosol = .false.
       logical :: switch_spec_aero = .false.
       logical :: track_some_particles = .false.
       logical :: horiz_average_spec = .true.
+      logical :: avg_micro_flag = .false.
       logical :: start_from_restart = .false.
       real(real64) :: bottom_removal_radius = 1.0e-6_real64
       real :: r_separate_micro = 25.0e-6
@@ -273,7 +277,7 @@ module lcm_types
       ! Raw diagnostics; normalization belongs to the output layer.
       type(lcm_var_t) :: condensation_mass = lcm_var_t( &
          var_name="condensation_mass", &
-         long_name="Raw represented water mass condensed during the diagnostic step", units="kg", &
+         long_name="Raw represented water mass condensed", units="kg", &
          dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
       type(lcm_var_t) :: evaporation_mass = lcm_var_t( &
          var_name="evaporation_mass", &
@@ -281,12 +285,71 @@ module lcm_types
          dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
       type(lcm_var_t) :: activation_weight = lcm_var_t( &
          var_name="activation_weight", &
-         long_name="Raw represented number of activated droplets during the diagnostic step", units="1", &
+         long_name="Raw represented number of activated droplets", units="1", &
          dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
       type(lcm_var_t) :: deactivation_weight = lcm_var_t( &
          var_name="deactivation_weight", &
-         long_name="Raw represented number of deactivated droplets during the diagnostic step", units="1", &
+         long_name="Raw represented number of deactivated droplets", units="1", &
          dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      ! Collision cell budgets over the diagnostic interval.
+      type(lcm_var_t) :: breakup_number = lcm_var_t( &
+         var_name="breakup_number", long_name="Raw represented fragment number from liquid breakup", units="1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: coalescence_mass = lcm_var_t( &
+         var_name="coalescence_mass", long_name="Raw represented water mass processed by coalescence", units="kg", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: icebreak_number = lcm_var_t( &
+         var_name="icebreak_number", long_name="Raw represented fragment number from ice breakup", units="1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: aggregation_mass = lcm_var_t( &
+         var_name="aggregation_mass", long_name="Raw represented water mass processed by ice aggregation", units="kg", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: shattering_number = lcm_var_t( &
+         var_name="shattering_number", long_name="Raw represented fragment number from droplet shattering", units="1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: d2_number = lcm_var_t( &
+         var_name="d2_number", long_name="Raw represented fragment number from mode-two droplet shattering", units="1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: riming_mass = lcm_var_t( &
+         var_name="riming_mass", long_name="Raw represented water mass processed by riming", units="kg", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: rime_splinter_number = lcm_var_t( &
+         var_name="rime_splinter_number", long_name="Raw represented rime-splinter number", units="1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      ! Collision rank-local profiles for the current timestep.
+      type(lcm_var_t) :: breakup_number_profile = lcm_var_t( &
+         var_name="breakup_number_profile", long_name="Rank-local per-step liquid-breakup fragment number by level", units="1", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: coal_prof = lcm_var_t( &
+         var_name="coal_prof", long_name="Rank-local per-step coalescence water mass by level", units="kg", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: aut_prof = lcm_var_t( &
+         var_name="aut_prof", long_name="Rank-local per-step autoconversion water mass by level", units="kg", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: acc_prof = lcm_var_t( &
+         var_name="acc_prof", long_name="Rank-local per-step accretion water mass by level", units="kg", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: icebrk_prof = lcm_var_t( &
+         var_name="icebrk_prof", long_name="Rank-local per-step ice-breakup fragment number by level", units="1", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: agg_prof = lcm_var_t( &
+         var_name="agg_prof", long_name="Rank-local per-step aggregation water mass by level", units="kg", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: ds_prof = lcm_var_t( &
+         var_name="ds_prof", long_name="Rank-local per-step droplet-shattering fragment number by level", units="1", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: d2_prof = lcm_var_t( &
+         var_name="d2_prof", long_name="Rank-local per-step mode-two shattering fragment number by level", units="1", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: rim_prof = lcm_var_t( &
+         var_name="rim_prof", long_name="Rank-local per-step riming water mass by level", units="kg", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: frz_prof = lcm_var_t( &
+         var_name="frz_prof", long_name="Rank-local per-step frozen water mass from riming by level", units="kg", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: rs_prof = lcm_var_t( &
+         var_name="rs_prof", long_name="Rank-local per-step rime-splinter number by level", units="1", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_none)
    end type lcm_fields_t
 
    type :: lcm_particle_t
@@ -323,6 +386,8 @@ module lcm_types
       real(real64) :: axis_c = 0.0_real64
       real(real64) :: density = 0.0_real64
       real(real64) :: rimed_mass = 0.0_real64
+      ! SAM var(iFF): mass fraction that has ever been frozen.
+      real(real64) :: cold_fraction = 0.0_real64
       real(real64) :: freezing_temperature = 0.0_real64
       real(real64) :: in_surface_area(4) = 0.0_real64
       real(real64) :: aerosol_portions(4) = 0.0_real64

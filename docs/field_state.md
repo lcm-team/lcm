@@ -118,9 +118,17 @@ Standalone processes use `fields%qv_LCM%values` and
 `fields%tabs_LCM%values`. Particle initialization/source conversion helpers are
 replaced by the same explicit arithmetic already used on the collision branch.
 
-This foundation is based on main and includes the diagnostics already present
-there. The collision/sedimentation procedures, diagnostic averaging, and their
-additional fields remain in PRs #94 and #102. When those branches are migrated
-after review, their field arrays become additional `lcm_var_t` members with
-their existing shapes, raw units and reset/accumulation behavior. Their physics
-ports must not be copied wholesale into this foundation branch.
+Collision diagnostics are now members of the same container. Cell budgets use
+`(nx,ny,nz)` and profiles use `(1,1,nz)` with physical dimensions `["","","z"]`.
+Their metadata describes raw represented masses (kg) or numbers (1). Profile
+values are rank-local sums over cells at each level, not global averages or
+normalized rates. All are available for output registration independently of
+host coupling direction.
+
+The existing diagnostic lifecycle is preserved: cell budgets accumulate across
+configured averaging windows, while vertical profiles reset every timestep.
+Read the completed cell budgets after physics when `diagnostics_ready` is true;
+`diagnostic_elapsed_time` and `diagnostic_step_count` describe the actual window.
+`lcm_reset_microphysics_diagnostics` controls this lifecycle; allocation and host
+refresh do not select averaging/reset policy from field metadata. Sedimentation
+adds its own reference-temperature input and diagnostics on its dependent branch.

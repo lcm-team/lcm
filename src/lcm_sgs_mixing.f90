@@ -13,6 +13,7 @@ module lcm_sgs_mixing
  implicit none
  private
  public::lcm_set_lem_environment,lcm_validate_lem_environment,lcm_apply_sgs_mixing
+ public::mix_cell
  public::lem_diffuse_periodic,lem_triplet_map
  real(real64),allocatable:: diffusivity(:,:,:),mixing_length(:,:,:)
  real(real64),allocatable:: total_water(:,:,:),liquid_static_energy(:,:,:)

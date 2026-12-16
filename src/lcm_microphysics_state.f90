@@ -2,8 +2,9 @@
 !!
 !! Transported thermodynamic history is supplied by the host before process
 !! calls. Raw process increments are diagnostic state with a separate reset
-!! lifecycle. All field arrays and their metadata are owned by lcm_fields;
-!! this module manages the history and diagnostic lifecycle.
+!! lifecycle. Working temperature and vapor retain changes between processes;
+!! lcm_coupling populates these arrays from host input before process calls.
+!! Arrays and metadata are owned by lcm_fields; this module manages their lifecycle.
 module lcm_microphysics_state
    use iso_fortran_env, only: real64
    use lcm_fields, only: fields, lcm_set_field, lcm_allocate_field
@@ -17,7 +18,15 @@ module lcm_microphysics_state
    public :: lcm_set_thermodynamic_history
    public :: lcm_get_cell_mean_history
    public :: lcm_reset_condensation_diagnostics
+   public :: lcm_reset_microphysics_diagnostics
+   public :: diagnostics_ready, diagnostic_step_count, diagnostic_elapsed_time
    public :: lcm_add_condensation_diagnostics
+
+   integer, protected, save :: diagnostic_step_count = 0
+   real(real64), protected, save :: diagnostic_elapsed_time = 0.0_real64
+   logical, protected, save :: diagnostics_ready = .false.
+   logical, save :: previous_averaging = .false.
+   integer, save :: previous_interval = 1
 
 contains
 
@@ -44,7 +53,6 @@ contains
       if (allocated(fields%condensation_mass%values)) then
          error stop 'LCM microphysics state has already been initialized'
       endif
-
       if (.not. config_state%switch_lem_micro .and. .not. allocated(fields%transported_temperature%values)) then
          error stop 'LCM non-LEM microphysics requires transported thermodynamic history'
       endif
@@ -54,9 +62,28 @@ contains
       call lcm_allocate_field(fields%deactivation_weight)
       call lcm_allocate_field(fields%tabs_LCM)
       call lcm_allocate_field(fields%qv_LCM)
+      call lcm_allocate_field(fields%last_temperature)
       call lcm_allocate_field(fields%absolute_supersaturation)
       call lcm_allocate_field(fields%relative_supersaturation)
-      call lcm_allocate_field(fields%last_temperature)
+      call lcm_allocate_field(fields%breakup_number, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%coalescence_mass, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%icebreak_number, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%aggregation_mass, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%shattering_number, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%d2_number, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%riming_mass, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%rime_splinter_number, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%breakup_number_profile, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%coal_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%aut_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%acc_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%icebrk_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%agg_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%ds_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%d2_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%rim_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%frz_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%rs_prof, initial_value=0.0_real64)
       call lcm_reset_condensation_diagnostics()
    end subroutine lcm_initialize_microphysics_state
 
@@ -72,6 +99,50 @@ contains
       pressure = fields%transported_pressure%values(i,j,k)
       qv = fields%transported_qv%values(i,j,k)
    end subroutine lcm_get_cell_mean_history
+
+   !> Start a physics step, retaining cell budgets until their interval ends.
+   subroutine lcm_reset_microphysics_diagnostics(time_step)
+      real(real64), intent(in) :: time_step
+      logical :: new_interval
+
+      if (time_step <= 0.0_real64) error stop 'LCM diagnostic timestep must be positive'
+      new_interval = .not. config_state%avg_micro_flag .or. diagnostic_step_count == 0 .or. &
+         diagnostics_ready .or. (config_state%avg_micro_flag .neqv. previous_averaging) .or. &
+         config_state%nsave3D_mod /= previous_interval
+      if (new_interval) then
+         call lcm_reset_condensation_diagnostics()
+         fields%breakup_number%values = 0.0_real64
+         fields%coalescence_mass%values = 0.0_real64
+         fields%icebreak_number%values = 0.0_real64
+         fields%aggregation_mass%values = 0.0_real64
+         fields%shattering_number%values = 0.0_real64
+         fields%d2_number%values = 0.0_real64
+         fields%riming_mass%values = 0.0_real64
+         fields%rime_splinter_number%values = 0.0_real64
+         diagnostic_step_count = 0
+         diagnostic_elapsed_time = 0.0_real64
+      endif
+
+      ! SAM's vertical profiles always describe the current timestep.
+      fields%breakup_number_profile%values(1,1,:) = 0.0_real64
+      fields%coal_prof%values(1,1,:) = 0.0_real64
+      fields%aut_prof%values(1,1,:) = 0.0_real64
+      fields%acc_prof%values(1,1,:) = 0.0_real64
+      fields%icebrk_prof%values(1,1,:) = 0.0_real64
+      fields%agg_prof%values(1,1,:) = 0.0_real64
+      fields%ds_prof%values(1,1,:) = 0.0_real64
+      fields%d2_prof%values(1,1,:) = 0.0_real64
+      fields%rim_prof%values(1,1,:) = 0.0_real64
+      fields%frz_prof%values(1,1,:) = 0.0_real64
+      fields%rs_prof%values(1,1,:) = 0.0_real64
+
+      diagnostic_step_count = diagnostic_step_count + 1
+      diagnostic_elapsed_time = diagnostic_elapsed_time + time_step
+      diagnostics_ready = .not. config_state%avg_micro_flag .or. &
+         diagnostic_step_count == config_state%nsave3D_mod
+      previous_averaging = config_state%avg_micro_flag
+      previous_interval = config_state%nsave3D_mod
+   end subroutine lcm_reset_microphysics_diagnostics
 
    subroutine lcm_reset_condensation_diagnostics()
       if (.not. allocated(fields%condensation_mass%values)) then
