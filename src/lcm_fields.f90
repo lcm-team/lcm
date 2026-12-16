@@ -11,14 +11,14 @@ module lcm_fields
    public :: lcm_allocate_field
    public :: lcm_set_field
    public :: lcm_configure_field_shapes
-   public :: lcm_point_list_fields
+   public :: lcm_generate_list_fields
 
    ! The single owner. TARGET lets external registries reference complete members.
    ! Values remain allocatable and are never owned by an output registry.
    type(lcm_fields_t), target, save :: fields
 
    ! List of individual fields for looping & var_name searching
-   type(lcm_list_fields_t) :: list_fields(9)
+   type(lcm_list_fields_t), allocatable :: list_fields(:)
 
 contains
 
@@ -50,9 +50,48 @@ contains
       fields%deactivation_weight%expected_shape = [nx,ny,nz]
    end subroutine lcm_configure_field_shapes
 
-   subroutine lcm_point_list_fields()
-      list_fields(1)%p => fields%u
-   end subroutine lcm_point_list_fields
+   subroutine lcm_generate_list_fields()
+      call lcm_append_field(list_fields, fields%u)
+      call lcm_append_field(list_fields, fields%v)
+      call lcm_append_field(list_fields, fields%w)
+      call lcm_append_field(list_fields, fields%static_energy_host)
+      call lcm_append_field(list_fields, fields%qv_host)
+      call lcm_append_field(list_fields, fields%dry_air_density)
+      call lcm_append_field(list_fields, fields%pressure)
+      call lcm_append_field(list_fields, fields%density)
+      call lcm_append_field(list_fields, fields%tabs_LCM)
+      call lcm_append_field(list_fields, fields%qv_LCM)
+      call lcm_append_field(list_fields, fields%absolute_supersaturation)
+      call lcm_append_field(list_fields, fields%relative_supersaturation)
+      call lcm_append_field(list_fields, fields%last_temperature)
+      call lcm_append_field(list_fields, fields%transported_temperature)
+      call lcm_append_field(list_fields, fields%transported_pressure)
+      call lcm_append_field(list_fields, fields%transported_qv)
+      call lcm_append_field(list_fields, fields%ql)
+      call lcm_append_field(list_fields, fields%qi)
+      call lcm_append_field(list_fields, fields%condensation_mass)
+      call lcm_append_field(list_fields, fields%evaporation_mass)
+      call lcm_append_field(list_fields, fields%activation_weight)
+      call lcm_append_field(list_fields, fields%deactivation_weight)
+   end subroutine lcm_generate_list_fields
+
+   subroutine lcm_append_field(list_fields, field)
+      type(lcm_list_fields_t), allocatable, intent(inout) :: list_fields(:)
+      type(lcm_var_t), target, intent(in)                 :: field
+      type(lcm_list_fields_t), allocatable :: tmp_list(:)
+      integer                              :: n
+
+      if (.not. allocated(list_fields)) then
+         allocate(list_fields(1))
+         list_fields(1)%p => field
+      else
+         n = size(list_fields)
+         allocate(tmp_list(n+1))
+         tmp_list(1:n) = list_fields(1:n)
+         tmp_list(n+1)%p => field
+         call move_alloc(from=tmp_list, to=list_fields)
+      endif
+   end subroutine lcm_append_field
 
    !> Allocate from the configured shape, or validate and retain existing storage.
    !! initial_value is applied only to newly allocated values. Repeated calls

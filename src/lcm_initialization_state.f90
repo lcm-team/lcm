@@ -6,7 +6,7 @@
 module lcm_initialization_state
    use iso_fortran_env, only: int64, real32
    use lcm_config_state, only: config_is_set, config_state
-   use lcm_fields, only: fields
+   use lcm_fields, only: fields, lcm_generate_list_fields
    use lcm_microphysics_state, only: lcm_initialize_microphysics_state
    use lcm_coupling, only: lcm_couple_from_host
    use lcm_grid_state, only: grid_state
@@ -56,6 +56,7 @@ contains
          call lcm_configure_runtime()
       endif
       call validate_initialization_fields()
+      call lcm_generate_list_fields()
       call lcm_initialize_microphysics_state()
       call lcm_couple_from_host()
       fields%last_temperature%values = fields%tabs_LCM%values

@@ -12,7 +12,7 @@ module lcm_host_fields
    public :: list_diag_fields
    public :: lcm_set_field
    public :: lcm_configure_field_shapes
-   public :: lcm_point_list_fields
+   public :: lcm_generate_list_fields
 
    ! Writable through the host facade so callers can pass individual variables.
    type(lcm_host_fields_t), target, save :: host_fields
@@ -20,8 +20,7 @@ module lcm_host_fields
    type(lcm_diag_fields_t), target, save :: diag_fields
 
    ! lists of individual fields for looping & var_name searching
-   type(lcm_list_fields_t) :: list_host_fields(9)
-   type(lcm_list_fields_t) :: list_diag_fields(1)
+   type(lcm_list_fields_t), allocatable :: list_host_fields(:), list_diag_fields(:)
 
 contains
 
@@ -42,19 +41,39 @@ contains
       diag_fields%temp%expected_shape = [nx,ny,nz]
    end subroutine lcm_configure_field_shapes
 
-   subroutine lcm_point_list_fields()
-      list_host_fields(1)%p => host_fields%u
-      list_host_fields(2)%p => host_fields%v
-      list_host_fields(3)%p => host_fields%w
-      list_host_fields(4)%p => host_fields%static_energy
-      list_host_fields(5)%p => host_fields%qv
-      list_host_fields(6)%p => host_fields%cloud_liquid
-      list_host_fields(7)%p => host_fields%dry_air_density
-      list_host_fields(8)%p => host_fields%pressure
-      list_host_fields(9)%p => host_fields%density
+   subroutine lcm_generate_list_fields()
+      !if (allocated(list_host_fields)) deallocate(list_host_fields)
+      call lcm_append_field(list_host_fields, host_fields%u)
+      call lcm_append_field(list_host_fields, host_fields%v)
+      call lcm_append_field(list_host_fields, host_fields%w)
+      call lcm_append_field(list_host_fields, host_fields%static_energy)
+      call lcm_append_field(list_host_fields, host_fields%qv)
+      call lcm_append_field(list_host_fields, host_fields%cloud_liquid)
+      call lcm_append_field(list_host_fields, host_fields%dry_air_density)
+      call lcm_append_field(list_host_fields, host_fields%pressure)
+      call lcm_append_field(list_host_fields, host_fields%density)
 
-      list_diag_fields(1)%p => diag_fields%temp
-   end subroutine lcm_point_list_fields
+      !if (allocated(list_diag_fields)) deallocate(list_diag_fields)
+      call lcm_append_field(list_diag_fields, diag_fields%temp)
+   end subroutine lcm_generate_list_fields
+
+   subroutine lcm_append_field(list_fields, field)
+      type(lcm_list_fields_t), allocatable, intent(inout) :: list_fields(:)
+      type(lcm_var_t), target, intent(in)                 :: field
+      type(lcm_list_fields_t), allocatable :: tmp_list(:)
+      integer                              :: n
+
+      if (.not. allocated(list_fields)) then
+         allocate(list_fields(1))
+         list_fields(1)%p => field
+      else
+         n = size(list_fields)
+         allocate(tmp_list(n+1))
+         tmp_list(1:n) = list_fields(1:n)
+         tmp_list(n+1)%p => field
+         call move_alloc(from=tmp_list, to=list_fields)
+      endif
+   end subroutine lcm_append_field
 
    !> Copy one explicitly selected variable into LCM-owned storage.
    !! Its expected shape must be configured before the first copy.

@@ -7,7 +7,6 @@ module lcm_advance_mod
    use lcm_coupling, only: lcm_couple_from_host
    use lcm_diffusional_growth, only: lcm_apply_diffusional_growth
    use lcm_grid_state, only: grid_state
-   use lcm_host_fields, only: lcm_point_list_fields
    use lcm_exchange_directions, only: lcm_exchange_x_phase, &
                                       lcm_exchange_y_phase
    use lcm_initialization_state, only: lcm_is_initialized
@@ -131,7 +130,6 @@ contains
                call MPI_Barrier(parallel_state%global%communicator)
                start_time = MPI_Wtime()
 
-               call lcm_point_list_fields()
                call lcm_write_global_3d_fields(config_out3d, outspeed, current_lcm_step, time_step, time_elapsed)
 
                call MPI_Barrier(parallel_state%global%communicator)
@@ -154,7 +152,6 @@ contains
                call MPI_Barrier(parallel_state%global%communicator)
                start_time = MPI_Wtime()
 
-               call lcm_point_list_fields()
                call lcm_write_global_3d_fields(config_out3d, outspeed, current_lcm_step, time_step, time_elapsed)
 
                call MPI_Barrier(parallel_state%global%communicator)
