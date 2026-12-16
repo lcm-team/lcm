@@ -56,6 +56,10 @@ program test_field_copy
    call assert_true(all(fields%pressure%expected_shape == [1,1,2]), "configured profile size")
    call assert_true(all(fields%qv_LCM%expected_shape == [2,2,2]), "configured working-field size")
    call assert_true(all(fields%condensation_mass%expected_shape == [2,2,2]), "configured diagnostic size")
+   call assert_true(all(fields%reference_temperature%expected_shape == [1,1,2]), "configured reference temperature")
+   call assert_true(fields%reference_temperature%units == "K", "reference temperature units")
+   call assert_true(all(fields%reference_temperature%dimensions == [character(len=8) :: "","","z"]), &
+                    "reference temperature profile dimension")
    call assert_true(.not. allocated(fields%dry_air_density%values), "setup leaves optional input absent")
 
    u_face = 1.0_real64

@@ -232,6 +232,9 @@ module lcm_types
          var_name="pressure", &
          long_name="Air pressure", units="Pa", &
          dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_in)
+      type(lcm_var_t) :: reference_temperature = lcm_var_t( &
+         var_name="reference_temperature", long_name="Host reference absolute-temperature profile (SAM tabs0)", units="K", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_in)
       type(lcm_var_t) :: density = lcm_var_t( &
          var_name="density", &
          long_name="Air density", units="kg m-3", &
@@ -350,6 +353,35 @@ module lcm_types
       type(lcm_var_t) :: rs_prof = lcm_var_t( &
          var_name="rs_prof", long_name="Rank-local per-step rime-splinter number by level", units="1", &
          dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_none)
+      ! Sedimentation diagnostics retain their existing interval/per-step lifecycles.
+      type(lcm_var_t) :: liquid_sedimentation_flux = lcm_var_t( &
+         var_name="liquid_sedimentation_flux", &
+         long_name="Raw represented liquid-water mass times settling speed", units="kg m s-1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: ice_sedimentation_flux = lcm_var_t( &
+         var_name="ice_sedimentation_flux", &
+         long_name="Raw represented ice mass times settling speed", units="kg m s-1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: cold_sedimentation_flux = lcm_var_t( &
+         var_name="cold_sedimentation_flux", &
+         long_name="Raw represented previously frozen water mass times settling speed", units="kg m s-1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: warm_sedimentation_flux = lcm_var_t( &
+         var_name="warm_sedimentation_flux", &
+         long_name="Raw represented never-frozen water mass times settling speed", units="kg m s-1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: sfx_prof = lcm_var_t( &
+         var_name="sfx_prof", &
+         long_name="Rank-local per-step represented water mass times settling speed by level", units="kg m s-1", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: precsfc = lcm_var_t( &
+         var_name="precsfc", &
+         long_name="SAM bottom-layer settling mixing-ratio rate for the current timestep", units="kg kg-1 s-1", &
+         dimensions=[character(len=8) :: "x", "y", ""], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: prec_xy = lcm_var_t( &
+         var_name="prec_xy", &
+         long_name="SAM bottom-layer settling mixing-ratio rate for the current timestep", units="kg kg-1 s-1", &
+         dimensions=[character(len=8) :: "x", "y", ""], coupling_way=lcm_coupling_none)
    end type lcm_fields_t
 
    type :: lcm_particle_t

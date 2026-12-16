@@ -108,12 +108,12 @@ already subtracts `w_sedi*time_step` from the vertical position. Collision and
 growth routines use the stored speed from this calculation, following SAM's
 process order.
 
-The host must supply `host_fields%reference_temperature` before terminal
+The host must supply `fields%reference_temperature` before terminal
 velocity is called. It is the host reference absolute-temperature profile
 (SAM's `tabs0`, a horizontal-mean profile), in K with shape `(1,1,nz)`:
 
 ```fortran
-call lcm_set_field(host_fields%reference_temperature, reshape(reference_temperature, [1,1,nz]))
+call lcm_set_field(fields%reference_temperature, reshape(reference_temperature, [1,1,nz]))
 ```
 
 This explicit input preserves the distinction from the evolving cell field
@@ -124,14 +124,19 @@ SAM's 1013.25 hPa to 101325 Pa. When settling-speed calculation is disabled or
 has not started, no reference-temperature input is required and stored speeds
 are left unchanged, as in SAM.
 
-Sedimentation diagnostics are public raw arrays in `lcm_microphysics_state`.
+Sedimentation diagnostics are `lcm_var_t` members of `fields`; their current
+arrays are accessed through `%values`.
 `liquid_sedimentation_flux`, `ice_sedimentation_flux`,
 `cold_sedimentation_flux`, and `warm_sedimentation_flux` correspond to SAM's
 `ipl`, `ipi`, `ipcold`, and `ipwarm` slots. They sum total particle water mass
 times speed (with the cold-fraction split) and follow the configured diagnostic
-interval. These are sums of flux samples, not time-integrated water masses.
-`sfx_prof` resets each step. `precsfc` and `prec_xy` also reset each step and
-retain SAM's bottom-layer expression `mass*speed/(dz*dV*rho_air)`. These
+interval. Their units, like the profile, are kg m s-1. These are sums of flux
+samples, not time-integrated water masses.
+`fields%sfx_prof%values(1,1,:)` is the rank-local profile and resets each step.
+The surface fields `precsfc` and `prec_xy` use `(nx,ny,1)` storage with
+physical dimensions `["x","y",""]`; they also reset each step and
+retain SAM's bottom-layer expression `mass*speed/(dz*dV*rho_air)` in
+kg kg-1 s-1. These
 estimated bottom-layer rates differ from the actual particle-removal masses
 recorded by `lcm_boundary_diagnostics`. No new output conversion or automatic
 host precipitation feedback is added here.

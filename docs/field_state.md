@@ -15,8 +15,8 @@ initialized; a default or unallocated variable is not a computed diagnostic.
 
 Storage is rank three. Volume fields use `(nx,ny,nz)`; staggered velocities
 retain the extra face on their staggered axis. Vertical input profiles use
-`(1,1,nz)` with dimensions `["","","z"]`. A future horizontal surface field
-can use `(nx,ny,1)` with dimensions `["x","y",""]`. Empty dimension names
+`(1,1,nz)` with dimensions `["","","z"]`. Horizontal surface fields
+use `(nx,ny,1)` with dimensions `["x","y",""]`. Empty dimension names
 identify singleton storage axes, not physical file dimensions.
 
 The public named constants describe host exchange:
@@ -130,5 +130,14 @@ configured averaging windows, while vertical profiles reset every timestep.
 Read the completed cell budgets after physics when `diagnostics_ready` is true;
 `diagnostic_elapsed_time` and `diagnostic_step_count` describe the actual window.
 `lcm_reset_microphysics_diagnostics` controls this lifecycle; allocation and host
-refresh do not select averaging/reset policy from field metadata. Sedimentation
-adds its own reference-temperature input and diagnostics on its dependent branch.
+refresh do not select averaging/reset policy from field metadata.
+
+Sedimentation adds the host `reference_temperature` input (K, `(1,1,nz)`,
+`coupling_in`), distinct from the evolving `tabs_LCM`. Its four cell diagnostics
+store represented water mass times settling speed (kg m s-1) over the same
+averaging window. `sfx_prof` stores the rank-local per-step sum by level in
+`(1,1,nz)`. The per-step surface fields `precsfc` and `prec_xy` use `(nx,ny,1)`
+and dimensions `["x","y",""]`; they retain SAM's bottom-layer estimate
+`mass*speed/(dz*dV*rho_air)` in kg kg-1 s-1. They do not measure actual particle
+removal. All seven diagnostics use `coupling_none`; a registry can reference
+any complete member and its metadata. No registry or writer is added here.

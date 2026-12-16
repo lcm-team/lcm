@@ -3,16 +3,14 @@ program test_sedimentation
    use minimal_les_host, only: setup_minimal_les_host, minimal_host_config, minimal_host_grid, &
       minimal_host_u, minimal_host_v, minimal_host_w, minimal_host_static_energy, &
       minimal_host_temperature, minimal_host_qv, minimal_host_pressure, minimal_host_density, supply_minimal_host_fields
-   use lcm_host_interface, only: lcm_advance, lcm_set_config, host_fields, lcm_set_field
+   use lcm_host_interface, only: lcm_advance, lcm_set_config, fields, lcm_set_field
    use lcm_particle_state, only: cell_particles, lcm_reset_particle_cells, lcm_add_particle
-   use lcm_types, only: lcm_particle_t, liquid_no_in, ice_no_in, lcm_timer_tic
+   use lcm_types, only: lcm_particle_t, liquid_no_in, ice_no_in, lcm_timer_tic, lcm_var_t, lcm_coupling_none, lcm_coupling_in
    use lcm_parameters, only: pi, rho_liq, rho_ice, gravity, specific_heat_dry_air
    use lcm_saturation, only: qsatw
    use lcm_grid_state, only: grid_state
    use lcm_sedi, only: micro_terminal_velocity
-   use lcm_microphysics_state, only: lcm_reset_microphysics_diagnostics, tabs_LCM, &
-      liquid_sedimentation_flux, ice_sedimentation_flux, cold_sedimentation_flux, warm_sedimentation_flux, &
-      sfx_prof, precsfc, prec_xy
+   use lcm_microphysics_state, only: lcm_reset_microphysics_diagnostics
    implicit none
    ! Pinned SAM micro_sedi.f90 promoted to real64, with the approved shared radius helper.
    ! Inputs: rho=1.2 kg/m3, p=1000 hPa, tabs0=280 K; no external test data.
@@ -22,6 +20,7 @@ program test_sedimentation
    real(real64), parameter :: cold(6) = [0._real64,.5_real64,1._real64,1._real64,.75_real64,.25_real64]
    character(len=32) :: mode
    type(lcm_particle_t) :: particles(6)
+   type(lcm_var_t), pointer :: profile_output, surface_output
    integer :: n, k, step, terminal_calls
    real(real64) :: liquid_flux, ice_flux, cold_flux, warm_flux, f(6), z_before, expected_speed, prior_flux
    logical :: active
@@ -31,6 +30,16 @@ program test_sedimentation
    call configure_case()
    call lcm_reset_particle_cells()
    call make_particles()
+   profile_output => fields%sfx_prof
+   surface_output => fields%precsfc
+   call require(all(shape(profile_output%values)==[1,1,2]), 'profile singleton storage')
+   call require(all(profile_output%dimensions==[character(len=8) :: "","","z"]), 'profile dimensions')
+   call require(profile_output%units=='kg m s-1', 'raw profile units')
+   call require(profile_output%coupling_way==lcm_coupling_none, 'profile coupling metadata')
+   call require(all(shape(surface_output%values)==[2,2,1]), 'surface singleton storage')
+   call require(all(surface_output%dimensions==[character(len=8) :: "x","y",""]), 'surface dimensions')
+   call require(surface_output%units=='kg kg-1 s-1', 'bottom-layer mixing-ratio rate units')
+   call require(fields%reference_temperature%coupling_way==lcm_coupling_in, 'reference temperature input')
    if (trim(mode) == 'liquid_ice' .or. trim(mode) == 'missing_reference') then
       do k = 1, 2
          do n = 1, 6
@@ -38,14 +47,15 @@ program test_sedimentation
          enddo
       enddo
       if (trim(mode) == 'missing_reference') then
-         deallocate(host_fields%reference_temperature%values)
+         deallocate(fields%reference_temperature%values)
          call micro_terminal_velocity(1,1,1)
          error stop 'missing reference temperature was accepted'
       endif
-      tabs_LCM = 250.0_real64 ! The settling formula must use host tabs0, not this field.
+      fields%tabs_LCM%values = 250.0_real64 ! The settling formula must use host tabs0, not this field.
       do step = 1, 2
          call lcm_reset_microphysics_diagnostics(.5_real64)
-         call require(all(sfx_prof==0).and.all(precsfc==0).and.all(prec_xy==0), &
+         call require(all(fields%sfx_prof%values(1,1,:)==0).and.all(fields%precsfc%values(:,:,1)==0).and. &
+         all(fields%prec_xy%values(:,:,1)==0), &
                       'profile and bottom diagnostics reset every step')
          do k = 1, 2
             call micro_terminal_velocity(1,1,k)
@@ -56,27 +66,31 @@ program test_sedimentation
             enddo
          enddo
          f = particles%mass_water * speed
-         liquid_flux = sum(f(:3)); ice_flux = sum(f(4:))
-         cold_flux = sum(f*cold); warm_flux = sum(f*(1-cold))
+         liquid_flux = sum(f(:3))
+         ice_flux = sum(f(4:))
+         cold_flux = sum(f*cold)
+         warm_flux = sum(f*(1-cold))
          do k = 1, 2
-            call near(liquid_sedimentation_flux(1,1,k),step*liquid_flux,'liquid flux accumulates')
-            call near(ice_sedimentation_flux(1,1,k),step*ice_flux,'ice flux accumulates')
-            call near(cold_sedimentation_flux(1,1,k),step*cold_flux,'cold fraction flux')
-            call near(warm_sedimentation_flux(1,1,k),step*warm_flux,'warm fraction flux')
-            call near(sfx_prof(k),liquid_flux+ice_flux,'profile is current step only')
+            call near(fields%liquid_sedimentation_flux%values(1,1,k),step*liquid_flux,'liquid flux accumulates')
+            call near(fields%ice_sedimentation_flux%values(1,1,k),step*ice_flux,'ice flux accumulates')
+            call near(fields%cold_sedimentation_flux%values(1,1,k),step*cold_flux,'cold fraction flux')
+            call near(fields%warm_sedimentation_flux%values(1,1,k),step*warm_flux,'warm fraction flux')
+            call near(profile_output%values(1,1,k),liquid_flux+ice_flux,'profile pointer sees current step')
          enddo
-         call near(precsfc(1,1),sum(f)/(minimal_host_grid%dz(1)*real(grid_state%dV(1),real64)*1.2_real64), &
+         call near(fields%precsfc%values(1,1,1),sum(f)/(minimal_host_grid%dz(1)*real(grid_state%dV(1),real64)*1.2_real64), &
                    'bottom diagnostic uses bottom layer only')
-         call near(prec_xy(1,1),precsfc(1,1),'SAM bottom diagnostic pair')
-         call require(all(liquid_sedimentation_flux(2,:,:)==0).and.all(ice_sedimentation_flux(:,2,:)==0), &
+         call near(fields%prec_xy%values(1,1,1),surface_output%values(1,1,1),'surface pointer sees bottom diagnostic')
+         call require(all(fields%liquid_sedimentation_flux%values(2,:,:)==0).and. &
+         all(fields%ice_sedimentation_flux%values(:,2,:)==0), &
                       'other cells untouched')
-         call require(all(precsfc(2,:)==0).and.all(precsfc(:,2)==0),'other surface cells untouched')
+         call require(all(fields%precsfc%values(2,:,1)==0).and.all(fields%precsfc%values(:,2,1)==0),'other surface cells untouched')
       enddo
       call lcm_reset_microphysics_diagnostics(.5_real64)
-      call require(all(liquid_sedimentation_flux==0).and.all(ice_sedimentation_flux==0).and. &
-                   all(cold_sedimentation_flux==0).and.all(warm_sedimentation_flux==0),'new window resets fluxes')
+      call require(all(fields%liquid_sedimentation_flux%values==0).and.all(fields%ice_sedimentation_flux%values==0).and. &
+                   all(fields%cold_sedimentation_flux%values==0).and. &
+         all(fields%warm_sedimentation_flux%values==0),'new window resets fluxes')
       ! Changing only the supplied reference profile affects liquid slip correction.
-      host_fields%reference_temperature%values = 300.0_real64
+      fields%reference_temperature%values = 300.0_real64
       call micro_terminal_velocity(1,1,1)
       call require(cell_particles(1,1,1)%particles(1)%w_sedi>speed(1),'host temperature profile used')
       call near(cell_particles(1,1,1)%particles(4)%w_sedi,speed(4),'ice speed independent of tabs0')
@@ -84,7 +98,7 @@ program test_sedimentation
       call lcm_add_particle(1,1,2,particles(2))
       terminal_calls = 0
       lcm_timer_tic => start_timer
-      if (trim(mode) == 'disabled') deallocate(host_fields%reference_temperature%values)
+      if (trim(mode) == 'disabled') deallocate(fields%reference_temperature%values)
       prior_flux = 0.0_real64
       do step = 1, 3
          active = trim(mode)/='disabled'.and.(trim(mode)/='delayed'.or.step>=2)
@@ -97,9 +111,10 @@ program test_sedimentation
          call near(cell_particles(1,1,2)%particles(1)%z,z_before-.5_real64*expected_speed,'settling displacement')
          if (mod(step,2)==1) prior_flux=0.0_real64
          f(1) = particles(2)%mass_water * expected_speed
-         call near(liquid_sedimentation_flux(1,1,2),prior_flux+f(1),'advance retains flux until interval ends')
-         call near(sfx_prof(2),f(1),'advance keeps current sedimentation profile')
-         call require(all(precsfc==0).and.all(prec_xy==0),'upper-level particle gives no bottom diagnostic')
+         call near(fields%liquid_sedimentation_flux%values(1,1,2),prior_flux+f(1),'advance retains flux until interval ends')
+         call near(fields%sfx_prof%values(1,1,2),f(1),'advance keeps current sedimentation profile')
+         call require(all(fields%precsfc%values(:,:,1)==0).and.all(fields%prec_xy%values(:,:,1)==0), &
+         'upper-level particle gives no bottom diagnostic')
          prior_flux=prior_flux+f(1)
       enddo
    endif
@@ -116,7 +131,9 @@ contains
       minimal_host_config%avg_micro_flag = .true.
       minimal_host_config%nsave3D_mod = 2
       call lcm_set_config(minimal_host_config)
-      minimal_host_u=0;minimal_host_v=0;minimal_host_w=0
+      minimal_host_u=0
+      minimal_host_v=0
+      minimal_host_w=0
       minimal_host_temperature=280
       minimal_host_pressure=100000
       minimal_host_density=1.2_real64
@@ -144,11 +161,17 @@ contains
             particles(n)%particle_type=ice_no_in
             select case(n)
             case(4)
-               particles(n)%axis_a=100e-6_real64;particles(n)%axis_c=100e-6_real64;particles(n)%density=rho_ice
+               particles(n)%axis_a=100e-6_real64
+               particles(n)%axis_c=100e-6_real64
+               particles(n)%density=rho_ice
             case(5)
-               particles(n)%axis_a=500e-6_real64;particles(n)%axis_c=100e-6_real64;particles(n)%density=300
+               particles(n)%axis_a=500e-6_real64
+               particles(n)%axis_c=100e-6_real64
+               particles(n)%density=300
             case(6)
-               particles(n)%axis_a=100e-6_real64;particles(n)%axis_c=500e-6_real64;particles(n)%density=300
+               particles(n)%axis_a=100e-6_real64
+               particles(n)%axis_c=500e-6_real64
+               particles(n)%density=300
             end select
             particles(n)%mass_water=4._real64/3*pi*particles(n)%axis_a**2*particles(n)%axis_c*particles(n)%density*1e6_real64
          endif
