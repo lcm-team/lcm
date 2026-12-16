@@ -56,14 +56,14 @@ These setters replace the former `lcm_attach_*` APIs; existing host adapters
 must replace attachment at initialization and explicitly send updates each step.
 Units, velocity staggering and physical local-domain shapes are unchanged.
 
-The shared working fields `tabs_LCM` and `qv_LCM` in `lcm_microphysics_state`
-are `lcm_var_t` objects. Their `%values` components hold absolute temperature
+The shared working fields `fields%tabs_LCM` and `fields%qv_LCM` are
+`lcm_var_t` members of the owner in `lcm_fields`. Their `%values` components hold absolute temperature
 (K) and vapor mixing ratio (kg vapor/kg dry air), respectively, with physical
 dimensions `["x","y","z"]` and local shape `(nx,ny,nz)`. Initialization allocates
 these components; coupling refreshes their values once before processes, which
 then retain each other's changes. Their output names are `temperature` and
 `qv`; names, descriptions, units and dimensions remain unchanged during coupling.
-Both objects have `TARGET` so future output code can reference complete variables,
+The owning `fields` object has `TARGET`, so output code can reference complete members,
 including metadata, without copying their arrays. Read the updated values after
 microphysics and before the next host refresh. Host input snapshots remain
 separate; `lcm_couple_to_host` returns the updated thermodynamic state explicitly.
@@ -92,9 +92,9 @@ flag or interval starts a fresh interval on the next step. An interval of one
 step is equivalent to instantaneous diagnostics. The whole-grid growth-only
 entry point also treats each call as one diagnostic timestep.
 
-The accumulated diagnostic arrays remain directly accessible from
-`lcm_microphysics_state`. `diagnostic_step_count` and `diagnostic_elapsed_time`
-report the number of steps and actual elapsed time in the current interval,
+Accumulated diagnostics are `lcm_var_t` members of `fields`; `%values` holds
+the arrays. `lcm_microphysics_state` manages their lifecycle and exports
+`diagnostic_step_count` and `diagnostic_elapsed_time`, which report the number of steps and actual elapsed time in the current interval,
 including when timesteps vary. Read completed totals after the physics call
 and before the next advance. Unit conversion and file writing belong in the
 future output code; this state module retains raw totals.
@@ -278,7 +278,7 @@ working values are distinct members: `fields%qv_host` / `fields%qv_LCM` and
 `fields%static_energy_host` / `fields%tabs_LCM`. Working absolute temperature
 is derived from dry static energy in K using `T = s - g*z/cp`.
 
-Initialization allocates working fields and the condensation diagnostic arrays.
+Initialization allocates working fields and the condensation and collision diagnostics.
 `lcm_couple_from_host` seeds the working fields after allocation and once at the
 start of each advance. Process calls retain updates in these arrays. Direct
 whole-grid growth callers explicitly call `lcm_couple_from_host` before their

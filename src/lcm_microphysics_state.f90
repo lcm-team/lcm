@@ -4,9 +4,10 @@
 !! calls. Raw process increments are diagnostic state with a separate reset
 !! lifecycle. Working temperature and vapor retain changes between processes;
 !! lcm_coupling populates these arrays from host input before process calls.
+!! Arrays and metadata are owned by lcm_fields; this module manages their lifecycle.
 module lcm_microphysics_state
    use iso_fortran_env, only: real64
-   use lcm_types, only: lcm_var_t
+   use lcm_fields, only: fields, lcm_set_field, lcm_allocate_field
    use lcm_config_state, only: config_state
    use lcm_grid_state, only: grid_state
 
@@ -20,54 +21,12 @@ module lcm_microphysics_state
    public :: lcm_reset_microphysics_diagnostics
    public :: diagnostics_ready, diagnostic_step_count, diagnostic_elapsed_time
    public :: lcm_add_condensation_diagnostics
-   public :: condensation_mass, evaporation_mass, activation_weight, deactivation_weight
-   public :: breakup_number, breakup_number_profile
-   public :: coalescence_mass, coal_prof, aut_prof, acc_prof
-   public :: icebreak_number, icebrk_prof
-   public :: aggregation_mass, agg_prof
-   public :: shattering_number, ds_prof
-   public :: d2_number, d2_prof
-   public :: riming_mass, rime_splinter_number, rim_prof, frz_prof, rs_prof
-   public :: tabs_LCM, qv_LCM, absolute_supersaturation, relative_supersaturation, last_temperature
-
-   real(real64), allocatable :: transported_temperature(:,:,:)
-   real(real64), allocatable :: transported_pressure(:,:,:)
-   real(real64), allocatable :: transported_qv(:,:,:)
-
-   ! Shared working fields: seed once before processes, then retain their changes.
-   ! TARGET allows output code to reference each complete variable and its metadata.
-   type(lcm_var_t), target :: tabs_LCM = lcm_var_t( &
-      var_name="temperature", long_name="Grid cell air temperature", units="K", &
-      dimensions=[character(len=8) :: "x", "y", "z"])
-   type(lcm_var_t), target :: qv_LCM = lcm_var_t( &
-      var_name="qv", long_name="Water vapor mixing ratio per unit dry-air mass", units="kg kg-1", &
-      dimensions=[character(len=8) :: "x", "y", "z"])
-   real(real64), allocatable :: absolute_supersaturation(:,:,:), relative_supersaturation(:,:,:)
-   real(real64), allocatable :: last_temperature(:,:,:)
 
    integer, protected, save :: diagnostic_step_count = 0
    real(real64), protected, save :: diagnostic_elapsed_time = 0.0_real64
    logical, protected, save :: diagnostics_ready = .false.
    logical, save :: previous_averaging = .false.
    integer, save :: previous_interval = 1
-
-   ! Raw cell increments; retained across the averaging window when enabled.
-   real(real64), allocatable :: condensation_mass(:,:,:)
-   real(real64), allocatable :: evaporation_mass(:,:,:)
-   real(real64), allocatable :: activation_weight(:,:,:)
-   real(real64), allocatable :: deactivation_weight(:,:,:)
-   ! Raw represented fragment numbers, before volume/timestep normalization.
-   real(real64), allocatable :: breakup_number(:,:,:)
-   real(real64), allocatable :: breakup_number_profile(:)
-   ! Raw processed water masses, matching SAM's coalescence diagnostics.
-   real(real64), allocatable :: coalescence_mass(:,:,:)
-   real(real64), allocatable :: coal_prof(:), aut_prof(:), acc_prof(:)
-   real(real64), allocatable :: icebreak_number(:,:,:), icebrk_prof(:)
-   real(real64), allocatable :: aggregation_mass(:,:,:), agg_prof(:)
-   real(real64), allocatable :: shattering_number(:,:,:), ds_prof(:)
-   real(real64), allocatable :: d2_number(:,:,:), d2_prof(:)
-   real(real64), allocatable :: riming_mass(:,:,:), rime_splinter_number(:,:,:)
-   real(real64), allocatable :: rim_prof(:), frz_prof(:), rs_prof(:)
 
 contains
 
@@ -84,60 +43,48 @@ contains
           any(shape(qv) /= local_shape)) then
          error stop 'LCM thermodynamic history field shape does not match the grid'
       endif
-      if (.not. allocated(transported_temperature)) allocate(transported_temperature, mold=temperature)
-      transported_temperature = temperature
-      if (.not. allocated(transported_pressure)) allocate(transported_pressure, mold=pressure)
-      transported_pressure = pressure
-      if (.not. allocated(transported_qv)) allocate(transported_qv, mold=qv)
-      transported_qv = qv
+      call lcm_set_field(fields%transported_temperature, temperature)
+      call lcm_set_field(fields%transported_pressure, pressure)
+      call lcm_set_field(fields%transported_qv, qv)
    end subroutine lcm_set_thermodynamic_history
 
    !> Allocate process history and diagnostic accumulators during LCM init.
    subroutine lcm_initialize_microphysics_state()
-      integer :: nx, ny, nz
-
-      if (allocated(condensation_mass)) then
+      if (allocated(fields%condensation_mass%values)) then
          error stop 'LCM microphysics state has already been initialized'
       endif
-
-      nx = grid_state%grid%nx_local
-      ny = grid_state%grid%ny_local
-      nz = grid_state%grid%nz
-      if (.not. config_state%switch_lem_micro .and. .not. allocated(transported_temperature)) then
+      if (.not. config_state%switch_lem_micro .and. .not. allocated(fields%transported_temperature%values)) then
          error stop 'LCM non-LEM microphysics requires transported thermodynamic history'
       endif
-      allocate(condensation_mass(nx,ny,nz), evaporation_mass(nx,ny,nz), &
-               activation_weight(nx,ny,nz), deactivation_weight(nx,ny,nz))
-      allocate(breakup_number(nx,ny,nz), breakup_number_profile(nz))
-      breakup_number = 0.0_real64
-      breakup_number_profile = 0.0_real64
-      allocate(coalescence_mass(nx,ny,nz), coal_prof(nz), aut_prof(nz), acc_prof(nz))
-      coalescence_mass = 0.0_real64
-      coal_prof = 0.0_real64
-      aut_prof = 0.0_real64
-      acc_prof = 0.0_real64
-      allocate(icebreak_number(nx,ny,nz), icebrk_prof(nz))
-      icebreak_number = 0.0_real64
-      icebrk_prof = 0.0_real64
-      allocate(aggregation_mass(nx,ny,nz), agg_prof(nz))
-      aggregation_mass = 0.0_real64
-      agg_prof = 0.0_real64
-      allocate(shattering_number(nx,ny,nz), ds_prof(nz))
-      shattering_number = 0.0_real64
-      ds_prof = 0.0_real64
-      allocate(d2_number(nx,ny,nz), d2_prof(nz))
-      d2_number = 0.0_real64
-      d2_prof = 0.0_real64
-      allocate(riming_mass(nx,ny,nz), rime_splinter_number(nx,ny,nz), rim_prof(nz), frz_prof(nz), rs_prof(nz))
-      riming_mass = 0.0_real64
-      rime_splinter_number = 0.0_real64
-      rim_prof = 0.0_real64
-      frz_prof = 0.0_real64
-      rs_prof = 0.0_real64
-      tabs_LCM%expected_shape = [nx,ny,nz]
-      qv_LCM%expected_shape = [nx,ny,nz]
-      allocate(tabs_LCM%values(nx,ny,nz), qv_LCM%values(nx,ny,nz), last_temperature(nx,ny,nz), &
-               absolute_supersaturation(nx,ny,nz), relative_supersaturation(nx,ny,nz))
+      call lcm_allocate_field(fields%condensation_mass)
+      call lcm_allocate_field(fields%evaporation_mass)
+      call lcm_allocate_field(fields%activation_weight)
+      call lcm_allocate_field(fields%deactivation_weight)
+      call lcm_allocate_field(fields%tabs_LCM)
+      call lcm_allocate_field(fields%qv_LCM)
+      call lcm_allocate_field(fields%last_temperature)
+      call lcm_allocate_field(fields%absolute_supersaturation)
+      call lcm_allocate_field(fields%relative_supersaturation)
+      call lcm_allocate_field(fields%breakup_number, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%coalescence_mass, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%icebreak_number, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%aggregation_mass, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%shattering_number, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%d2_number, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%riming_mass, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%rime_splinter_number, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%breakup_number_profile, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%coal_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%aut_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%acc_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%icebrk_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%agg_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%ds_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%d2_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%rim_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%frz_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%rs_prof, initial_value=0.0_real64)
+      call lcm_reset_condensation_diagnostics()
    end subroutine lcm_initialize_microphysics_state
 
    !> Return the host-supplied transported previous state for non-LEM growth.
@@ -145,12 +92,12 @@ contains
       integer, intent(in) :: i, j, k
       real(real64), intent(out) :: temperature, pressure, qv
 
-      if (.not. allocated(transported_temperature)) then
+      if (.not. allocated(fields%transported_temperature%values)) then
          error stop 'LCM non-LEM microphysics requires transported thermodynamic history'
       endif
-      temperature = transported_temperature(i,j,k)
-      pressure = transported_pressure(i,j,k)
-      qv = transported_qv(i,j,k)
+      temperature = fields%transported_temperature%values(i,j,k)
+      pressure = fields%transported_pressure%values(i,j,k)
+      qv = fields%transported_qv%values(i,j,k)
    end subroutine lcm_get_cell_mean_history
 
    !> Start a physics step, retaining cell budgets until their interval ends.
@@ -164,30 +111,30 @@ contains
          config_state%nsave3D_mod /= previous_interval
       if (new_interval) then
          call lcm_reset_condensation_diagnostics()
-         breakup_number = 0.0_real64
-         coalescence_mass = 0.0_real64
-         icebreak_number = 0.0_real64
-         aggregation_mass = 0.0_real64
-         shattering_number = 0.0_real64
-         d2_number = 0.0_real64
-         riming_mass = 0.0_real64
-         rime_splinter_number = 0.0_real64
+         fields%breakup_number%values = 0.0_real64
+         fields%coalescence_mass%values = 0.0_real64
+         fields%icebreak_number%values = 0.0_real64
+         fields%aggregation_mass%values = 0.0_real64
+         fields%shattering_number%values = 0.0_real64
+         fields%d2_number%values = 0.0_real64
+         fields%riming_mass%values = 0.0_real64
+         fields%rime_splinter_number%values = 0.0_real64
          diagnostic_step_count = 0
          diagnostic_elapsed_time = 0.0_real64
       endif
 
       ! SAM's vertical profiles always describe the current timestep.
-      breakup_number_profile = 0.0_real64
-      coal_prof = 0.0_real64
-      aut_prof = 0.0_real64
-      acc_prof = 0.0_real64
-      icebrk_prof = 0.0_real64
-      agg_prof = 0.0_real64
-      ds_prof = 0.0_real64
-      d2_prof = 0.0_real64
-      rim_prof = 0.0_real64
-      frz_prof = 0.0_real64
-      rs_prof = 0.0_real64
+      fields%breakup_number_profile%values(1,1,:) = 0.0_real64
+      fields%coal_prof%values(1,1,:) = 0.0_real64
+      fields%aut_prof%values(1,1,:) = 0.0_real64
+      fields%acc_prof%values(1,1,:) = 0.0_real64
+      fields%icebrk_prof%values(1,1,:) = 0.0_real64
+      fields%agg_prof%values(1,1,:) = 0.0_real64
+      fields%ds_prof%values(1,1,:) = 0.0_real64
+      fields%d2_prof%values(1,1,:) = 0.0_real64
+      fields%rim_prof%values(1,1,:) = 0.0_real64
+      fields%frz_prof%values(1,1,:) = 0.0_real64
+      fields%rs_prof%values(1,1,:) = 0.0_real64
 
       diagnostic_step_count = diagnostic_step_count + 1
       diagnostic_elapsed_time = diagnostic_elapsed_time + time_step
@@ -198,13 +145,13 @@ contains
    end subroutine lcm_reset_microphysics_diagnostics
 
    subroutine lcm_reset_condensation_diagnostics()
-      if (.not. allocated(condensation_mass)) then
+      if (.not. allocated(fields%condensation_mass%values)) then
          error stop 'LCM microphysics diagnostics have not been allocated'
       endif
-      condensation_mass = 0.0_real64
-      evaporation_mass = 0.0_real64
-      activation_weight = 0.0_real64
-      deactivation_weight = 0.0_real64
+      fields%condensation_mass%values = 0.0_real64
+      fields%evaporation_mass%values = 0.0_real64
+      fields%activation_weight%values = 0.0_real64
+      fields%deactivation_weight%values = 0.0_real64
    end subroutine lcm_reset_condensation_diagnostics
 
    subroutine lcm_add_condensation_diagnostics(i, j, k, condensation, &
@@ -213,18 +160,18 @@ contains
       real(real64), intent(in) :: condensation, evaporation
       real(real64), intent(in) :: activation, deactivation
 
-      if (.not. allocated(condensation_mass)) then
+      if (.not. allocated(fields%condensation_mass%values)) then
          error stop 'LCM microphysics diagnostics have not been allocated'
       endif
-      if (i < 1 .or. i > size(condensation_mass,1) .or. &
-          j < 1 .or. j > size(condensation_mass,2) .or. &
-          k < 1 .or. k > size(condensation_mass,3)) then
+      if (i < 1 .or. i > size(fields%condensation_mass%values,1) .or. &
+          j < 1 .or. j > size(fields%condensation_mass%values,2) .or. &
+          k < 1 .or. k > size(fields%condensation_mass%values,3)) then
          error stop 'LCM microphysics diagnostic index is outside the local grid'
       endif
-      condensation_mass(i,j,k) = condensation_mass(i,j,k) + condensation
-      evaporation_mass(i,j,k) = evaporation_mass(i,j,k) + evaporation
-      activation_weight(i,j,k) = activation_weight(i,j,k) + activation
-      deactivation_weight(i,j,k) = deactivation_weight(i,j,k) + deactivation
+      fields%condensation_mass%values(i,j,k) = fields%condensation_mass%values(i,j,k) + condensation
+      fields%evaporation_mass%values(i,j,k) = fields%evaporation_mass%values(i,j,k) + evaporation
+      fields%activation_weight%values(i,j,k) = fields%activation_weight%values(i,j,k) + activation
+      fields%deactivation_weight%values(i,j,k) = fields%deactivation_weight%values(i,j,k) + deactivation
    end subroutine lcm_add_condensation_diagnostics
 
 end module lcm_microphysics_state

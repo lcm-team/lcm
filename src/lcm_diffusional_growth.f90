@@ -35,7 +35,6 @@ module lcm_diffusional_growth
    public :: lcm_apply_diffusional_growth
    public :: micro_condensation_cell
    public :: get_growth_coefficients
-   public :: get_growth_coefficients
 
 contains
 

@@ -1,4 +1,5 @@
 program test_lcm_advance_microphysics
+   use lcm_fields, only: fields
    use iso_fortran_env, only: int64, real64
    use minimal_les_host
    use lcm_host_interface, only: lcm_advance, lcm_set_config, &
@@ -8,10 +9,6 @@ program test_lcm_advance_microphysics
    use lcm_parameters, only: pi, rho_liq, gravity, specific_heat_dry_air
    use lcm_saturation, only: qsatw
    use lcm_sgs_mixing, only: lcm_set_lem_environment
-   use lcm_microphysics_state, only: tabs_LCM, qv_LCM, &
-      breakup_number, breakup_number_profile, coalescence_mass, coal_prof, aut_prof, acc_prof, &
-      icebreak_number, icebrk_prof, aggregation_mass, agg_prof, shattering_number, ds_prof, &
-      d2_number, d2_prof, riming_mass, rime_splinter_number, rim_prof, frz_prof, rs_prof
    implicit none
    real(real64), parameter :: dt = 0.5_real64, temperature = 280.0_real64
    character(len=32) :: mode
@@ -40,7 +37,7 @@ program test_lcm_advance_microphysics
       before_number = represented_number()
       new_interval = .not. averaging .or. mod(step,2) == 1
       previous_coalescence = 0
-      if (.not. new_interval) previous_coalescence = sum(coalescence_mass(:,:,1))
+      if (.not. new_interval) previous_coalescence = sum(fields%coalescence_mass%values(:,:,1))
       if (new_interval) call seed_diagnostics()
       call lcm_advance(dt)
       call require(diagnostics_ready .eqv. (.not. averaging .or. mod(step,2) == 0), 'averaging output cadence')
@@ -50,16 +47,16 @@ program test_lcm_advance_microphysics
       call require(collision_stops == collision_calls, 'collision timers balanced')
       call near(working_water_budget(), before_water, 'condensation and collision conserve total water')
       if (enabled .and. .not. lem) then
-         call require(coalescence_mass(1,1,1) > 0 .and. coalescence_mass(2,1,1) > 0, &
+         call require(fields%coalescence_mass%values(1,1,1) > 0 .and. fields%coalescence_mass%values(2,1,1) > 0, &
                       'both populated pairs coalesce')
          call require(represented_number() < before_number, 'coalescence reduces represented droplet number')
       else if (.not. enabled) then
          call require(diagnostics_zero(), 'disabled or delayed collection resets diagnostics')
          call require(represented_number() == before_number, 'collection gate preserves droplet number')
       endif
-      call near(coal_prof(1), sum(coalescence_mass(:,:,1))-previous_coalescence, &
+      call near(fields%coal_prof%values(1,1,1), sum(fields%coalescence_mass%values(:,:,1))-previous_coalescence, &
                 'profile accumulates across cells for this step only')
-      call require(all(coalescence_mass(:,:,2) == 0), 'empty level remains untouched')
+      call require(all(fields%coalescence_mass%values(:,:,2) == 0), 'empty level remains untouched')
    enddo
    print *, 'PASS: shared-cell microphysics ', trim(mode)
 contains
@@ -165,10 +162,10 @@ contains
       if (collision_calls == 1 .and. new_interval) &
          call require(diagnostics_zero(), 'collision diagnostics reset at interval start')
       if (collision_calls == 1 .and. .not. new_interval) then
-         call require(sum(coalescence_mass(:,:,1)) > 0, 'cell diagnostics retain previous step')
-         call require(all(coal_prof == 0), 'profiles reset every step')
+         call require(sum(fields%coalescence_mass%values(:,:,1)) > 0, 'cell diagnostics retain previous step')
+         call require(all(fields%coal_prof%values(1,1,:) == 0), 'profiles reset every step')
       endif
-      call require(tabs_LCM%values(i,j,1) > temperature, 'condensation heats current cell before collision')
+      call require(fields%tabs_LCM%values(i,j,1) > temperature, 'condensation heats current cell before collision')
       if (lem) call require(all(cell_particles(i,j,1)%particles(1:cell_particles(i,j,1)%count)%cell_particle_index <= &
                                 cell_particles(i,j,1)%count), 'SGS mixing runs before collision')
       if (lem) then
@@ -181,11 +178,11 @@ contains
          enddo
       endif
       if (collision_calls == 1) then
-         call near(tabs_LCM%values(2,1,1), temperature, 'next cell has not condensed yet')
+         call near(fields%tabs_LCM%values(2,1,1), temperature, 'next cell has not condensed yet')
          if (lem) call require(all(cell_particles(2,1,1)%particles(1:cell_particles(2,1,1)%count)%cell_particle_index > 100), &
                                'next cell has not mixed yet')
       else if (collision_calls == 2 .and. .not. lem) then
-         call require(coal_prof(1) > 0, 'previous-cell diagnostics survive the next cell')
+         call require(fields%coal_prof%values(1,1,1) > 0, 'previous-cell diagnostics survive the next cell')
       endif
    end subroutine
 
@@ -195,17 +192,37 @@ contains
    end subroutine
 
    subroutine seed_diagnostics()
-      breakup_number=123;breakup_number_profile=123;coalescence_mass=123;coal_prof=123;aut_prof=123;acc_prof=123
-      icebreak_number=123;icebrk_prof=123;aggregation_mass=123;agg_prof=123;shattering_number=123;ds_prof=123
-      d2_number=123;d2_prof=123;riming_mass=123;rime_splinter_number=123;rim_prof=123;frz_prof=123;rs_prof=123
+      fields%breakup_number%values=123
+      fields%breakup_number_profile%values(1,1,:)=123
+      fields%coalescence_mass%values=123
+      fields%coal_prof%values(1,1,:)=123
+      fields%aut_prof%values(1,1,:)=123
+      fields%acc_prof%values(1,1,:)=123
+      fields%icebreak_number%values=123
+      fields%icebrk_prof%values(1,1,:)=123
+      fields%aggregation_mass%values=123
+      fields%agg_prof%values(1,1,:)=123
+      fields%shattering_number%values=123
+      fields%ds_prof%values(1,1,:)=123
+      fields%d2_number%values=123
+      fields%d2_prof%values(1,1,:)=123
+      fields%riming_mass%values=123
+      fields%rime_splinter_number%values=123
+      fields%rim_prof%values(1,1,:)=123
+      fields%frz_prof%values(1,1,:)=123
+      fields%rs_prof%values(1,1,:)=123
    end subroutine
 
    logical function diagnostics_zero()
-      diagnostics_zero = all(breakup_number==0).and.all(breakup_number_profile==0).and. &
-         all(coalescence_mass==0).and.all(coal_prof==0).and.all(aut_prof==0).and.all(acc_prof==0).and. &
-         all(icebreak_number==0).and.all(icebrk_prof==0).and.all(aggregation_mass==0).and.all(agg_prof==0).and. &
-         all(shattering_number==0).and.all(ds_prof==0).and.all(d2_number==0).and.all(d2_prof==0).and. &
-         all(riming_mass==0).and.all(rime_splinter_number==0).and.all(rim_prof==0).and.all(frz_prof==0).and.all(rs_prof==0)
+      diagnostics_zero = all(fields%breakup_number%values==0).and.all(fields%breakup_number_profile%values(1,1,:)==0).and. &
+         all(fields%coalescence_mass%values==0).and.all(fields%coal_prof%values(1,1,:)==0).and. &
+         all(fields%aut_prof%values(1,1,:)==0).and.all(fields%acc_prof%values(1,1,:)==0).and. &
+         all(fields%icebreak_number%values==0).and.all(fields%icebrk_prof%values(1,1,:)==0).and. &
+         all(fields%aggregation_mass%values==0).and.all(fields%agg_prof%values(1,1,:)==0).and. &
+         all(fields%shattering_number%values==0).and.all(fields%ds_prof%values(1,1,:)==0).and. &
+         all(fields%d2_number%values==0).and.all(fields%d2_prof%values(1,1,:)==0).and. &
+         all(fields%riming_mass%values==0).and.all(fields%rime_splinter_number%values==0).and. &
+         all(fields%rim_prof%values(1,1,:)==0).and.all(fields%frz_prof%values(1,1,:)==0).and.all(fields%rs_prof%values(1,1,:)==0)
    end function
 
    real(real64) function particle_water()
@@ -245,7 +262,7 @@ contains
       integer :: k
       working_water_budget=particle_water()
       do k=1,2
-         working_water_budget=working_water_budget+sum(qv_LCM%values(:,:,k))* &
+         working_water_budget=working_water_budget+sum(fields%qv_LCM%values(:,:,k))* &
             minimal_host_dx*minimal_host_dy*minimal_host_dz(k)*minimal_host_density(k)
       enddo
    end function

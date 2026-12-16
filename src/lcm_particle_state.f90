@@ -7,13 +7,11 @@
 !! the existing particles.
 module lcm_particle_state
    use iso_fortran_env, only: int64, real64
-   use lcm_microphysics_state, only: cell_tabs_lcm, cell_absolute_temperature, &
-                                    qsatw_liquid, esatw_liquid
    use lcm_config_state, only: config_state
    use lcm_fields, only: fields
    use lcm_grid_state, only: grid_state
-   use lcm_parameters, only: fac_cond, molecular_weight_water, pi, &
-                             rho_liq, rv, surface_tension_water
+   use lcm_parameters, only: fac_cond, gravity, molecular_weight_water, pi, &
+                             rho_liq, rv, specific_heat_dry_air, surface_tension_water
    use lcm_particle_location, only: lcm_locate_particle_cell
    use lcm_exchange_directions, only: lcm_exchange_direction_from_offset, &
                                       lcm_exchange_direction_for_phase, &

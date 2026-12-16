@@ -1,4 +1,5 @@
 MODULE lcm_collision
+    USE lcm_fields, ONLY: fields
     IMPLICIT NONE
     PRIVATE
     PUBLIC :: micro_collision
@@ -844,7 +845,6 @@ CONTAINS
    USE lcm_config_state, ONLY: config_state
    USE lcm_parameters, ONLY: pi, rho_liq
    USE lcm_parallel_state, ONLY: parallel_state
-   USE lcm_microphysics_state, ONLY: breakup_number, breakup_number_profile
    IMPLICIT NONE
    INTEGER, INTENT(IN) :: n, m, i, j, k
    INTEGER             :: incounter
@@ -1089,8 +1089,8 @@ CONTAINS
       ENDIF
    ENDIF
 
-   breakup_number(i,j,k) = breakup_number(i,j,k) + collnum * Multf
-   breakup_number_profile(k) = breakup_number_profile(k) + collnum * Multf
+   fields%breakup_number%values(i,j,k) = fields%breakup_number%values(i,j,k) + collnum * Multf
+   fields%breakup_number_profile%values(1,1,k) = fields%breakup_number_profile%values(1,1,k) + collnum * Multf
 
  END SUBROUTINE update_breakup
 
@@ -1101,7 +1101,6 @@ CONTAINS
     USE lcm_config_state, ONLY: config_state
     USE lcm_parameters, ONLY: pi, rho_liq
     USE lcm_parallel_state, ONLY: parallel_state
-    USE lcm_microphysics_state, ONLY: coalescence_mass, coal_prof, aut_prof, acc_prof
 
     IMPLICIT NONE
 
@@ -1176,17 +1175,17 @@ CONTAINS
 !
 !--    Analysis to determine autoconversion and accretion rates
        IF ( xm .LT. x_separate  .AND.  xn .LT. x_separate  .AND.  xm * coalescence_count + xn .GE. x_separate )  THEN
-          aut_prof(k) = aut_prof(k) + ( xm * coalescence_count + xn ) * cell_particles(i,j,k)%particles(n)%weight
+          fields%aut_prof%values(1,1,k) = fields%aut_prof%values(1,1,k) + ( xm * coalescence_count + xn ) * cell_particles(i,j,k)%particles(n)%weight
        ENDIF
        IF ( xm .GE. x_separate .AND. xn .LT. x_separate )  THEN
-          acc_prof(k) = acc_prof(k) + xn * cell_particles(i,j,k)%particles(n)%weight
+          fields%acc_prof%values(1,1,k) = fields%acc_prof%values(1,1,k) + xn * cell_particles(i,j,k)%particles(n)%weight
        ENDIF
        IF ( xm .LT. x_separate .AND. xn .GE. x_separate )  THEN
-          acc_prof(k) = acc_prof(k) + xm * coalescence_count * cell_particles(i,j,k)%particles(n)%weight
+          fields%acc_prof%values(1,1,k) = fields%acc_prof%values(1,1,k) + xm * coalescence_count * cell_particles(i,j,k)%particles(n)%weight
        ENDIF
 
-       coalescence_mass(i,j,k) = coalescence_mass(i,j,k) + ( xm * coalescence_count + xn ) * cell_particles(i,j,k)%particles(n)%weight
-       coal_prof(k) = coal_prof(k) + ( xm * coalescence_count + xn ) * cell_particles(i,j,k)%particles(n)%weight
+       fields%coalescence_mass%values(i,j,k) = fields%coalescence_mass%values(i,j,k) + ( xm * coalescence_count + xn ) * cell_particles(i,j,k)%particles(n)%weight
+       fields%coal_prof%values(1,1,k) = fields%coal_prof%values(1,1,k) + ( xm * coalescence_count + xn ) * cell_particles(i,j,k)%particles(n)%weight
 
     ELSEIF ( cell_particles(i,j,k)%particles(m)%weight .LT. cell_particles(i,j,k)%particles(n)%weight )  THEN
 
@@ -1229,17 +1228,17 @@ CONTAINS
 !
 !--    Analysis to determine autoconversion and accretion rates
        IF ( xm .LT. x_separate  .AND.  xn .LT. x_separate  .AND.  xm + xn * coalescence_count .GE. x_separate )  THEN
-          aut_prof(k) = aut_prof(k) + ( xm + xn * coalescence_count ) * cell_particles(i,j,k)%particles(m)%weight
+          fields%aut_prof%values(1,1,k) = fields%aut_prof%values(1,1,k) + ( xm + xn * coalescence_count ) * cell_particles(i,j,k)%particles(m)%weight
        ENDIF
        IF ( xn .GE. x_separate .AND. xm .LT. x_separate )  THEN
-          acc_prof(k) = acc_prof(k) + xm * cell_particles(i,j,k)%particles(m)%weight
+          fields%acc_prof%values(1,1,k) = fields%acc_prof%values(1,1,k) + xm * cell_particles(i,j,k)%particles(m)%weight
        ENDIF
        IF ( xn .LT. x_separate .AND. xm .GE. x_separate )  THEN
-          acc_prof(k) = acc_prof(k) + xn * coalescence_count * cell_particles(i,j,k)%particles(m)%weight
+          fields%acc_prof%values(1,1,k) = fields%acc_prof%values(1,1,k) + xn * coalescence_count * cell_particles(i,j,k)%particles(m)%weight
        ENDIF
 
-       coalescence_mass(i,j,k) = coalescence_mass(i,j,k) + ( xn * coalescence_count + xm ) * cell_particles(i,j,k)%particles(m)%weight
-       coal_prof(k) = coal_prof(k) + ( xn * coalescence_count + xm ) * cell_particles(i,j,k)%particles(m)%weight
+       fields%coalescence_mass%values(i,j,k) = fields%coalescence_mass%values(i,j,k) + ( xn * coalescence_count + xm ) * cell_particles(i,j,k)%particles(m)%weight
+       fields%coal_prof%values(1,1,k) = fields%coal_prof%values(1,1,k) + ( xn * coalescence_count + xm ) * cell_particles(i,j,k)%particles(m)%weight
 !
 !-- If the weighting factors are equal or the droplets of the same superdroplet collide,
 !-- the resultant droplet and aerosol mass is distributed evenly on the two interacting
@@ -1291,17 +1290,17 @@ CONTAINS
 !--    Analysis to determine autoconversion and accretion rates
        IF ( xm .LT. x_separate  .AND.  xn .LT. x_separate  .AND.  xm + xn .GE. x_separate )  THEN
           IF ( n .NE. m )  THEN
-             aut_prof(k) = aut_prof(k) + ( xm + xn ) * ( cell_particles(i,j,k)%particles(n)%weight + cell_particles(i,j,k)%particles(m)%weight )
+             fields%aut_prof%values(1,1,k) = fields%aut_prof%values(1,1,k) + ( xm + xn ) * ( cell_particles(i,j,k)%particles(n)%weight + cell_particles(i,j,k)%particles(m)%weight )
           ELSE ! internal collisions (n = m)
-             aut_prof(k) = aut_prof(k) + ( xm + xn ) * cell_particles(i,j,k)%particles(n)%weight
+             fields%aut_prof%values(1,1,k) = fields%aut_prof%values(1,1,k) + ( xm + xn ) * cell_particles(i,j,k)%particles(n)%weight
           ENDIF
        ENDIF
        IF ( ( xm .GE. x_separate .AND. xn .LT. x_separate )  .OR.  ( xm .LT. x_separate .AND. xn .GE. x_separate ) )  THEN
-          acc_prof(k) = acc_prof(k) + MIN( xm, xn ) * ( cell_particles(i,j,k)%particles(n)%weight + cell_particles(i,j,k)%particles(m)%weight )
+          fields%acc_prof%values(1,1,k) = fields%acc_prof%values(1,1,k) + MIN( xm, xn ) * ( cell_particles(i,j,k)%particles(n)%weight + cell_particles(i,j,k)%particles(m)%weight )
        ENDIF
 
-       coalescence_mass(i,j,k) = coalescence_mass(i,j,k) + ( xm + xn ) * ( cell_particles(i,j,k)%particles(n)%weight + cell_particles(i,j,k)%particles(m)%weight )
-       coal_prof(k) = coal_prof(k) + ( xm + xn ) * ( cell_particles(i,j,k)%particles(n)%weight + cell_particles(i,j,k)%particles(m)%weight )
+       fields%coalescence_mass%values(i,j,k) = fields%coalescence_mass%values(i,j,k) + ( xm + xn ) * ( cell_particles(i,j,k)%particles(n)%weight + cell_particles(i,j,k)%particles(m)%weight )
+       fields%coal_prof%values(1,1,k) = fields%coal_prof%values(1,1,k) + ( xm + xn ) * ( cell_particles(i,j,k)%particles(n)%weight + cell_particles(i,j,k)%particles(m)%weight )
 
     ENDIF
 
@@ -1380,7 +1379,6 @@ CONTAINS
    USE lcm_random, ONLY: randomu
    USE lcm_parallel_state, ONLY: parallel_state
    USE lcm_parameters, ONLY: pi, rho_ice
-   USE lcm_microphysics_state, ONLY: icebreak_number, icebrk_prof, tabs_LCM
 
    IMPLICIT NONE
 
@@ -1462,12 +1460,12 @@ CONTAINS
       !However, Grzegorczyk et al. (2023) clearly showed that sublimation is not necessary for large fragment numbers, and do not use a psi factor in their parameterizations.
       psi = 1.0_real64
       C = (6.3E6_real64)*psi
-      Am = a0/3._real64 + MAX(2._real64*a0/3._real64 - (a0/9._real64)*ABS(tabs_lcm%values(i,j,k) - T0), 0._real64)
+      Am = a0/3._real64 + MAX(2._real64*a0/3._real64 - (a0/9._real64)*ABS(fields%tabs_lcm%values(i,j,k) - T0), 0._real64)
       gamma = 0.3_real64
       zeta = 1.0E-3_real64
       fragphi = 1.0_real64 !Aspect ratio of fragments
       Nmax = 100
-      IF ((tabs_LCM%values(i,j,k) .gt. 256.16_real64) .and. (tabs_LCM%values(i,j,k) .lt. 260.16_real64)) THEN !Use Grzegorczyk et al. (2023) parameterization around -15C
+      IF ((fields%tabs_LCM%values(i,j,k) .gt. 256.16_real64) .and. (fields%tabs_LCM%values(i,j,k) .lt. 260.16_real64)) THEN !Use Grzegorczyk et al. (2023) parameterization around -15C
          zeta = 0.0_real64
          C = 9.7E5_real64
          Am = 1.6E6_real64
@@ -1483,7 +1481,7 @@ CONTAINS
       a0 = 4.35E5_real64
       T0 = -15+273.16_real64
       C = 3.31E5_real64
-      Am = a0/3._real64 + MAX(2._real64*a0/3._real64 - (a0/9._real64)*ABS(tabs_lcm%values(i,j,k) - T0), 0._real64)
+      Am = a0/3._real64 + MAX(2._real64*a0/3._real64 - (a0/9._real64)*ABS(fields%tabs_lcm%values(i,j,k) - T0), 0._real64)
       gamma = 0.54_real64
       fragphi = 1.0_real64
       zeta = 1.0E-6_real64
@@ -1636,8 +1634,8 @@ CONTAINS
          cell_particles(i,j,k)%particles(frag_ind)%axis_c = (3._real64*newmass*phi**2/(4._real64*pi*newrho))**(1._real64/3._real64)
          cell_particles(i,j,k)%particles(frag_ind)%axis_a = cell_particles(i,j,k)%particles(frag_ind)%axis_c/phi
       ENDIF
-      icebreak_number(i,j,k) = icebreak_number(i,j,k) + collnum*Nfrag
-      icebrk_prof(k) = icebrk_prof(k) + collnum*Nfrag
+      fields%icebreak_number%values(i,j,k) = fields%icebreak_number%values(i,j,k) + collnum*Nfrag
+      fields%icebrk_prof%values(1,1,k) = fields%icebrk_prof%values(1,1,k) + collnum*Nfrag
 
    ENDIF
 
@@ -1650,7 +1648,6 @@ CONTAINS
    USE lcm_config_state, ONLY: config_state
    USE lcm_parallel_state, ONLY: parallel_state
    USE lcm_parameters, ONLY: pi, rho_ice
-   USE lcm_microphysics_state, ONLY: icebreak_number, icebrk_prof, tabs_LCM
 
    IMPLICIT NONE
 
@@ -1692,7 +1689,7 @@ CONTAINS
       frag_ind = k_int
    ENDIF
    dfragile = MAX(cell_particles(i,j,k)%particles(frag_ind)%axis_a, cell_particles(i,j,k)%particles(frag_ind)%axis_c) * 2.0_real64
-   Nfrag = 280 * (MAX(tabs_LCM%values(i,j,k), Tmin) - Tmin)**(1.2_real64)*EXP((-1*(MAX(tabs_LCM%values(i,j,k), Tmin)-Tmin)/5._real64)) * dfragile / d0 !Temperature-dependent fragment number, with no fragmentation below 252 K.
+   Nfrag = 280 * (MAX(fields%tabs_LCM%values(i,j,k), Tmin) - Tmin)**(1.2_real64)*EXP((-1*(MAX(fields%tabs_LCM%values(i,j,k), Tmin)-Tmin)/5._real64)) * dfragile / d0 !Temperature-dependent fragment number, with no fragmentation below 252 K.
 
    !In Sullivan et al. (2018), there is no information about the size of fragments produced by the breakups. Therefore, assume here that the fragile ice crystal completely fragments
 !-- The coefficient in front would normally be 280, as in Sullivan et al. (2018), but Sotiropoulou et al. (2021) found that the parameterization is more accurate when scaled by particle size.
@@ -1761,8 +1758,8 @@ CONTAINS
       cell_particles(i,j,k)%particles(frag_ind)%axis_a = cell_particles(i,j,k)%particles(frag_ind)%axis_c/phi
    ENDIF
 
-   icebreak_number(i,j,k) = icebreak_number(i,j,k) + INT(collnum*Nfrag, KIND=8)
-   icebrk_prof(k) = icebrk_prof(k) + INT(collnum*Nfrag, KIND=8)
+   fields%icebreak_number%values(i,j,k) = fields%icebreak_number%values(i,j,k) + INT(collnum*Nfrag, KIND=8)
+   fields%icebrk_prof%values(1,1,k) = fields%icebrk_prof%values(1,1,k) + INT(collnum*Nfrag, KIND=8)
 
 END SUBROUTINE update_icebreak_sullivan
 
@@ -1773,7 +1770,6 @@ END SUBROUTINE update_icebreak_sullivan
     USE lcm_config_state, ONLY: config_state
     USE lcm_parallel_state, ONLY: parallel_state
     USE lcm_parameters, ONLY: pi, rho_ice
-    USE lcm_microphysics_state, ONLY: aggregation_mass, agg_prof
 
     IMPLICIT NONE
 
@@ -1912,16 +1908,16 @@ END SUBROUTINE update_icebreak_sullivan
 !--    Aggregation profile
        IF ( cell_particles(i,j,k)%particles(n)%n_monomer .GT. 10 )  THEN ! new aggregate is snow ( number monomers > 10 )
           IF ( cell_particles(i,j,k)%particles(n)%n_monomer - cell_particles(i,j,k)%particles(m)%n_monomer .LE. 10  .AND.  cell_particles(i,j,k)%particles(m)%n_monomer .LE. 10 )  THEN ! n and m were ice before aggregation
-             agg_prof(k) = agg_prof(k) + ( xm + xn ) * cell_particles(i,j,k)%particles(n)%weight
-             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + (xm + xn) * cell_particles(i,j,k)%particles(n)%weight
+             fields%agg_prof%values(1,1,k) = fields%agg_prof%values(1,1,k) + ( xm + xn ) * cell_particles(i,j,k)%particles(n)%weight
+             fields%aggregation_mass%values(i,j,k) = fields%aggregation_mass%values(i,j,k) + (xm + xn) * cell_particles(i,j,k)%particles(n)%weight
           ENDIF
           IF ( cell_particles(i,j,k)%particles(m)%n_monomer .LE. 10 )  THEN ! m was ice before aggregation
-             agg_prof(k) = agg_prof(k) + xm * cell_particles(i,j,k)%particles(n)%weight
-             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + xm * cell_particles(i,j,k)%particles(n)%weight
+             fields%agg_prof%values(1,1,k) = fields%agg_prof%values(1,1,k) + xm * cell_particles(i,j,k)%particles(n)%weight
+             fields%aggregation_mass%values(i,j,k) = fields%aggregation_mass%values(i,j,k) + xm * cell_particles(i,j,k)%particles(n)%weight
           ENDIF
           IF ( cell_particles(i,j,k)%particles(n)%n_monomer - cell_particles(i,j,k)%particles(m)%n_monomer .LE. 10 )  THEN ! n was ice before aggregation
-             agg_prof(k) = agg_prof(k) + xn * cell_particles(i,j,k)%particles(n)%weight
-             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + xn * cell_particles(i,j,k)%particles(n)%weight
+             fields%agg_prof%values(1,1,k) = fields%agg_prof%values(1,1,k) + xn * cell_particles(i,j,k)%particles(n)%weight
+             fields%aggregation_mass%values(i,j,k) = fields%aggregation_mass%values(i,j,k) + xn * cell_particles(i,j,k)%particles(n)%weight
           ENDIF
        ENDIF
 
@@ -1968,16 +1964,16 @@ END SUBROUTINE update_icebreak_sullivan
 !--    Aggregation profile
        IF ( cell_particles(i,j,k)%particles(m)%n_monomer .GT. 10 )  THEN ! new aggregate is snow ( number monomers > 10 )
           IF ( cell_particles(i,j,k)%particles(m)%n_monomer - cell_particles(i,j,k)%particles(n)%n_monomer .LE. 10  .AND.  cell_particles(i,j,k)%particles(n)%n_monomer .LE. 10 )  THEN ! n and m were ice before aggregation
-             agg_prof(k) = agg_prof(k) + ( xm + xn ) * cell_particles(i,j,k)%particles(m)%weight
-             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + ( xm + xn ) * cell_particles(i,j,k)%particles(m)%weight
+             fields%agg_prof%values(1,1,k) = fields%agg_prof%values(1,1,k) + ( xm + xn ) * cell_particles(i,j,k)%particles(m)%weight
+             fields%aggregation_mass%values(i,j,k) = fields%aggregation_mass%values(i,j,k) + ( xm + xn ) * cell_particles(i,j,k)%particles(m)%weight
           ENDIF
           IF ( cell_particles(i,j,k)%particles(n)%n_monomer .LE. 10 )  THEN ! n was ice before aggregation
-             agg_prof(k) = agg_prof(k) + xn * cell_particles(i,j,k)%particles(m)%weight
-             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + xn * cell_particles(i,j,k)%particles(m)%weight
+             fields%agg_prof%values(1,1,k) = fields%agg_prof%values(1,1,k) + xn * cell_particles(i,j,k)%particles(m)%weight
+             fields%aggregation_mass%values(i,j,k) = fields%aggregation_mass%values(i,j,k) + xn * cell_particles(i,j,k)%particles(m)%weight
           ENDIF
           IF ( cell_particles(i,j,k)%particles(m)%n_monomer - cell_particles(i,j,k)%particles(n)%n_monomer .LE. 10 )  THEN ! m was ice before aggregation
-             agg_prof(k) = agg_prof(k) + xm * cell_particles(i,j,k)%particles(m)%weight
-             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + xm * cell_particles(i,j,k)%particles(m)%weight
+             fields%agg_prof%values(1,1,k) = fields%agg_prof%values(1,1,k) + xm * cell_particles(i,j,k)%particles(m)%weight
+             fields%aggregation_mass%values(i,j,k) = fields%aggregation_mass%values(i,j,k) + xm * cell_particles(i,j,k)%particles(m)%weight
           ENDIF
        ENDIF
 !
@@ -2017,16 +2013,16 @@ END SUBROUTINE update_icebreak_sullivan
 !--    Aggregation profile (calculation needs to be placed here because of changes in n and m particle)
        IF ( cell_particles(i,j,k)%particles(n)%n_monomer + cell_particles(i,j,k)%particles(m)%n_monomer .GT. 10 )  THEN ! new aggregate is snow ( number monomers > 10 )
           IF ( cell_particles(i,j,k)%particles(m)%n_monomer .LE. 10  .AND.  cell_particles(i,j,k)%particles(n)%n_monomer .LE. 10 )  THEN ! n and m were ice before aggregation
-             agg_prof(k) = agg_prof(k) + ( xm + xn ) * cell_particles(i,j,k)%particles(m)%weight
-             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + ( xm + xn ) * cell_particles(i,j,k)%particles(m)%weight
+             fields%agg_prof%values(1,1,k) = fields%agg_prof%values(1,1,k) + ( xm + xn ) * cell_particles(i,j,k)%particles(m)%weight
+             fields%aggregation_mass%values(i,j,k) = fields%aggregation_mass%values(i,j,k) + ( xm + xn ) * cell_particles(i,j,k)%particles(m)%weight
           ENDIF
           IF ( cell_particles(i,j,k)%particles(n)%n_monomer .LE. 10  .AND.  cell_particles(i,j,k)%particles(m)%n_monomer .GT. 10 )  THEN ! n was ice before aggregation
-             agg_prof(k) = agg_prof(k) + xn * cell_particles(i,j,k)%particles(m)%weight
-             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + xn * cell_particles(i,j,k)%particles(m)%weight
+             fields%agg_prof%values(1,1,k) = fields%agg_prof%values(1,1,k) + xn * cell_particles(i,j,k)%particles(m)%weight
+             fields%aggregation_mass%values(i,j,k) = fields%aggregation_mass%values(i,j,k) + xn * cell_particles(i,j,k)%particles(m)%weight
           ENDIF
           IF ( cell_particles(i,j,k)%particles(m)%n_monomer .LE. 10  .AND.  cell_particles(i,j,k)%particles(n)%n_monomer .GT. 10 )  THEN ! m was ice before aggregation
-             agg_prof(k) = agg_prof(k) + xm * cell_particles(i,j,k)%particles(m)%weight
-             aggregation_mass(i,j,k) = aggregation_mass(i,j,k) + xm * cell_particles(i,j,k)%particles(m)%weight
+             fields%agg_prof%values(1,1,k) = fields%agg_prof%values(1,1,k) + xm * cell_particles(i,j,k)%particles(m)%weight
+             fields%aggregation_mass%values(i,j,k) = fields%aggregation_mass%values(i,j,k) + xm * cell_particles(i,j,k)%particles(m)%weight
           ENDIF
        ENDIF
 !
@@ -2057,8 +2053,6 @@ END SUBROUTINE update_icebreak_sullivan
     USE lcm_particle_state, ONLY: cell_particles
     USE lcm_config_state, ONLY: config_state
     USE lcm_grid_state, ONLY: grid_state
-    USE lcm_host_fields, ONLY: host_fields
-    USE lcm_microphysics_state, ONLY: tabs_LCM
     USE lcm_parallel_state, ONLY: parallel_state
     USE lcm_random, ONLY: randomu
     USE lcm_parameters, ONLY: pi, rho_liq, rho_ice, muelq => molecular_viscosity_air, &
@@ -2129,14 +2123,14 @@ END SUBROUTINE update_icebreak_sullivan
           pp = r_j / r_k
 !
 !--       Reynolds number of the droplet
-          N_Re = v_k * 2.0_real64 * r_k / ( muelq / host_fields%density%values(1,1,k) )
+          N_Re = v_k * 2.0_real64 * r_k / ( muelq / fields%density%values(1,1,k) )
 !
 !--       Cunningham slip correction factor for ice particle
           lambda = 6.62E-6_real64 * 1.0E-2_real64 ! mean free path, conversion from cm to m
           C_SC   = 1.0_real64 + 1.26_real64 * lambda / r_j
 !
 !--       Stokes impaction parameter
-          N_St   = pp**2 * cell_particles(i,j,k)%particles(j_int)%density * N_Re * C_SC / ( 9.0_real64 * host_fields%density%values(1,1,k) )
+          N_St   = pp**2 * cell_particles(i,j,k)%particles(j_int)%density * N_Re * C_SC / ( 9.0_real64 * fields%density%values(1,1,k) )
 !
 !--       Get riming efficiency
           E_rime = E_BG74(pp,N_Re,N_St)
@@ -2147,13 +2141,13 @@ END SUBROUTINE update_icebreak_sullivan
           pp = r_k / r_j
 !
 !--       Reynolds number of the ice particle
-          N_Re = v_j * 2.0_real64 * r_j / ( muelq / host_fields%density%values(1,1,k) )
+          N_Re = v_j * 2.0_real64 * r_j / ( muelq / fields%density%values(1,1,k) )
 !
 !--       Mixed Froude number
           N_Fr = ( v_j - v_k ) * v_k / ( ggr * MAX( cell_particles(i,j,k)%particles(j_int)%axis_a, cell_particles(i,j,k)%particles(j_int)%axis_c ) )
 !
 !--       Reynolds number of ice columns
-          N_Re_columns = v_j * 2.0_real64 * cell_particles(i,j,k)%particles(j_int)%axis_a / ( muelq / host_fields%density%values(1,1,k) )
+          N_Re_columns = v_j * 2.0_real64 * cell_particles(i,j,k)%particles(j_int)%axis_a / ( muelq / fields%density%values(1,1,k) )
 !
 !--       Get riming efficiency
           IF ( phi_j .LE. 1.0_real64 )  THEN
@@ -2184,19 +2178,19 @@ END SUBROUTINE update_icebreak_sullivan
        IF ( p_crit .GT. randomu(parallel_state%parallel%rank+1) )  THEN
 
 !--    First, need to check for droplet shattering (which cannot occur simultaneously with riming)
-          IF ((config_state%switch_ds) .and. ((.not. config_state%switch_d2) .or. (config_state%switch_d2 .and. (x_j .le. x_k))) .and. (tabs_LCM%values(i,j,k) .ge. 248.16_real64) .and. (tabs_LCM%values(i,j,k) .le. 270.16_real64)) THEN !Case where liquid droplet is larger than ice crystal - mode 1
+          IF ((config_state%switch_ds) .and. ((.not. config_state%switch_d2) .or. (config_state%switch_d2 .and. (x_j .le. x_k))) .and. (fields%tabs_LCM%values(i,j,k) .ge. 248.16_real64) .and. (fields%tabs_LCM%values(i,j,k) .le. 270.16_real64)) THEN !Case where liquid droplet is larger than ice crystal - mode 1
             dsmode = 1
             IF (TRIM(config_state%ds_param) .EQ. "Phillips") THEN
-               CALL ds_phillips(i,j,k,k_int,tabs_LCM%values(i,j,k),nfrag_tot, nfrag_b)
+               CALL ds_phillips(i,j,k,k_int,fields%tabs_LCM%values(i,j,k),nfrag_tot, nfrag_b)
                nfrag_s = nfrag_tot - nfrag_b
             ELSEIF (TRIM(config_state%ds_param) .EQ. "Lachapelle") THEN
-               CALL ds_lachapelle(i,j,k,k_int,tabs_LCM%values(i,j,k),nfrag_tot)
+               CALL ds_lachapelle(i,j,k,k_int,fields%tabs_LCM%values(i,j,k),nfrag_tot)
             ELSEIF (TRIM(config_state%ds_param) .EQ. "Lauber") THEN
-               CALL ds_lauber(i,j,k,k_int,tabs_LCM%values(i,j,k),nfrag_tot)
+               CALL ds_lauber(i,j,k,k_int,fields%tabs_LCM%values(i,j,k),nfrag_tot)
             ENDIF
           ELSEIF((config_state%switch_d2) .and. (x_j .gt. x_k) .and. (r_k .gt. 7.5e-5_real64)) THEN !Case where ice crystal is larger than liquid droplet - mode 2 (droplet must also be at least 0.15 mm diameter according to Phillips et al. (2018))
             dsmode = 2
-            CALL ds2(i,j,k,j_int,k_int,tabs_LCM%values(i,j,k),nfrag_tot,nfrag_liq)
+            CALL ds2(i,j,k,j_int,k_int,fields%tabs_LCM%values(i,j,k),nfrag_tot,nfrag_liq)
           ENDIF
           IF (nfrag_tot .gt. 0) THEN !Freezing fragmentation occurred - no riming
              check_collection = .FALSE.
@@ -2223,11 +2217,7 @@ END SUBROUTINE update_icebreak_sullivan
     USE lcm_saturation, ONLY: qsatw
     USE lcm_particle_state, ONLY: cell_particles
     USE lcm_grid_state, ONLY: grid_state
-    USE lcm_host_fields, ONLY: host_fields
     USE lcm_parameters, ONLY: pi, rho_ice, fac_fus
-    USE lcm_microphysics_state, ONLY: shattering_number, ds_prof, tabs_LCM, qv_LCM, &
-                                     absolute_supersaturation, last_temperature, &
-                                     relative_supersaturation
 
     IMPLICIT NONE
 
@@ -2382,12 +2372,12 @@ END SUBROUTINE update_icebreak_sullivan
          cell_particles(i,j,k)%particles(k_int)%cold_fraction = 1.0_real64
       ENDIF
    ENDIF
-   ds_prof(k) = ds_prof(k) + INT((nfrag_tot+1)*collnum, KIND=8)
-   shattering_number(i,j,k) = shattering_number(i,j,k) + INT((nfrag_tot + 1)*collnum, KIND=8)
-   tabs_LCM%values(i,j,k)             = tabs_LCM%values(i,j,k) + ( fac_fus * (x_k*collnum) ) / ( REAL(grid_state%dV(k), KIND=real64) * host_fields%density%values(1,1,k) )
-   absolute_supersaturation(i,j,k)      = qv_LCM%values(i,j,k) - qsatw( tabs_LCM%values(i,j,k), host_fields%pressure%values(1,1,k) ) !absolute supersaturation
-   last_temperature(i,j,k)   = tabs_LCM%values(i,j,k) ! temperature at last timestep
-   relative_supersaturation(i,j,k)    = absolute_supersaturation(i,j,k) / qsatw( tabs_LCM%values(i,j,k), host_fields%pressure%values(1,1,k) ) !relative supersaturation
+   fields%ds_prof%values(1,1,k) = fields%ds_prof%values(1,1,k) + INT((nfrag_tot+1)*collnum, KIND=8)
+   fields%shattering_number%values(i,j,k) = fields%shattering_number%values(i,j,k) + INT((nfrag_tot + 1)*collnum, KIND=8)
+   fields%tabs_LCM%values(i,j,k)             = fields%tabs_LCM%values(i,j,k) + ( fac_fus * (x_k*collnum) ) / ( REAL(grid_state%dV(k), KIND=real64) * fields%density%values(1,1,k) )
+   fields%absolute_supersaturation%values(i,j,k)      = fields%qv_LCM%values(i,j,k) - qsatw( fields%tabs_LCM%values(i,j,k), fields%pressure%values(1,1,k) ) !absolute supersaturation
+   fields%last_temperature%values(i,j,k)   = fields%tabs_LCM%values(i,j,k) ! temperature at last timestep
+   fields%relative_supersaturation%values(i,j,k)    = fields%absolute_supersaturation%values(i,j,k) / qsatw( fields%tabs_LCM%values(i,j,k), fields%pressure%values(1,1,k) ) !relative supersaturation
 
  END SUBROUTINE update_shattering
 
@@ -2396,11 +2386,7 @@ END SUBROUTINE update_icebreak_sullivan
    USE lcm_saturation, ONLY: qsatw
    USE lcm_particle_state, ONLY: cell_particles
    USE lcm_grid_state, ONLY: grid_state
-   USE lcm_host_fields, ONLY: host_fields
    USE lcm_parameters, ONLY: pi, rho_ice, fac_fus
-   USE lcm_microphysics_state, ONLY: d2_number, d2_prof, tabs_LCM, qv_LCM, &
-                                    absolute_supersaturation, last_temperature, &
-                                    relative_supersaturation
 
    INTEGER, INTENT(IN) :: m,n,i,j,k,nfrag_tot,nfrag_liq
    REAL(real64)                 ::  Nfrag, dqf, tinymass, fragradius, &
@@ -2579,12 +2565,12 @@ END SUBROUTINE update_icebreak_sullivan
    !Freeze formerly liquid particle
 
 
-   d2_prof(k) = d2_prof(k) + INT((nfrag_ice+1)*collnum, KIND=8)
-   d2_number(i,j,k) = d2_number(i,j,k) + INT((nfrag_ice+1)*collnum, KIND=8)
-   tabs_LCM%values(i,j,k)             = tabs_LCM%values(i,j,k) + ( fac_fus * ((x_k - tinymass*nfrag_liq)*collnum)) / ( REAL(grid_state%dV(k), KIND=real64) * host_fields%density%values(1,1,k) )
-   absolute_supersaturation(i,j,k)      = qv_LCM%values(i,j,k) - qsatw( tabs_LCM%values(i,j,k), host_fields%pressure%values(1,1,k) ) !absolute supersaturation
-   last_temperature(i,j,k)   = tabs_LCM%values(i,j,k) ! temperature at last timestep
-   relative_supersaturation(i,j,k)    = absolute_supersaturation(i,j,k) / qsatw( tabs_LCM%values(i,j,k), host_fields%pressure%values(1,1,k) ) !relative supersaturation
+   fields%d2_prof%values(1,1,k) = fields%d2_prof%values(1,1,k) + INT((nfrag_ice+1)*collnum, KIND=8)
+   fields%d2_number%values(i,j,k) = fields%d2_number%values(i,j,k) + INT((nfrag_ice+1)*collnum, KIND=8)
+   fields%tabs_LCM%values(i,j,k)             = fields%tabs_LCM%values(i,j,k) + ( fac_fus * ((x_k - tinymass*nfrag_liq)*collnum)) / ( REAL(grid_state%dV(k), KIND=real64) * fields%density%values(1,1,k) )
+   fields%absolute_supersaturation%values(i,j,k)      = fields%qv_LCM%values(i,j,k) - qsatw( fields%tabs_LCM%values(i,j,k), fields%pressure%values(1,1,k) ) !absolute supersaturation
+   fields%last_temperature%values(i,j,k)   = fields%tabs_LCM%values(i,j,k) ! temperature at last timestep
+   fields%relative_supersaturation%values(i,j,k)    = fields%absolute_supersaturation%values(i,j,k) / qsatw( fields%tabs_LCM%values(i,j,k), fields%pressure%values(1,1,k) ) !relative supersaturation
 
  END SUBROUTINE update_d2
 
@@ -2595,13 +2581,9 @@ END SUBROUTINE update_icebreak_sullivan
     USE lcm_particle_state, ONLY: cell_particles, t_frz => ice_freezing_temperature
     USE lcm_config_state, ONLY: config_state
     USE lcm_grid_state, ONLY: grid_state
-    USE lcm_host_fields, ONLY: host_fields
     USE lcm_parallel_state, ONLY: parallel_state
     USE lcm_diffusional_growth, ONLY: get_growth_coefficients
     USE lcm_parameters, ONLY: pi, rho_liq, rho_ice, fac_fus, muelq => molecular_viscosity_air
-    USE lcm_microphysics_state, ONLY: riming_mass, rime_splinter_number, rim_prof, frz_prof, rs_prof, &
-                                     tabs_LCM, qv_LCM, absolute_supersaturation, last_temperature, &
-                                     relative_supersaturation
 
     IMPLICIT NONE
 
@@ -2665,12 +2647,12 @@ END SUBROUTINE update_icebreak_sullivan
 
     ELSE
 
-       N_Re = cell_particles(i,j,k)%particles(j_int)%w_sedi * 2.0_real64 * r_j / ( muelq / host_fields%density%values(1,1,k) )
-       N_St = ( r_k / r_j )**2 * rho_liq * N_Re / ( 9.0_real64 * host_fields%density%values(1,1,k) )
+       N_Re = cell_particles(i,j,k)%particles(j_int)%w_sedi * 2.0_real64 * r_j / ( muelq / fields%density%values(1,1,k) )
+       N_St = ( r_k / r_j )**2 * rho_liq * N_Re / ( 9.0_real64 * fields%density%values(1,1,k) )
 
        v_impact        = ABS(cell_particles(i,j,k)%particles(j_int)%w_sedi-cell_particles(i,j,k)%particles(k_int)%w_sedi)*f_v_impact(N_Re,N_St)
-       CALL get_growth_coefficients(tabs_LCM%values(i,j,k),host_fields%pressure%values(1,1,k),therco_local,diffelq_local)
-       T_surface_local = T_surface(tabs_LCM%values(i,j,k),qv_LCM%values(i,j,k),host_fields%pressure%values(1,1,k),therco_local,diffelq_local)
+       CALL get_growth_coefficients(fields%tabs_LCM%values(i,j,k),fields%pressure%values(1,1,k),therco_local,diffelq_local)
+       T_surface_local = T_surface(fields%tabs_LCM%values(i,j,k),fields%qv_LCM%values(i,j,k),fields%pressure%values(1,1,k),therco_local,diffelq_local)
        rho_rime        = rho_rime_HP85(T_surface_local,v_impact,r_k)
 
        IF ( phi_j .LE. 0.8_real64  .OR.  ( phi_j .GT. 1.0_real64  .AND.  phi_j .LE. 1.25_real64 ) )  THEN
@@ -2766,8 +2748,8 @@ END SUBROUTINE update_icebreak_sullivan
           cell_particles(i,j,k)%particles(n)%rimed_mass  = REAL( cell_particles(i,j,k)%particles(n)%rimed_mass + cell_particles(i,j,k)%particles(n)%weight * xm, KIND=real64 ) != cell_particles(i,j,k)%particles(n)%weight * ( xrn + xm )
           dqf = cell_particles(i,j,k)%particles(n)%weight * xm
          !Check rime splintering
-         IF (config_state%switch_rs .and. (tabs_LCM%values(i,j,k) .le. rstmax) .and. (tabs_LCM%values(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
-            realnfrag = MAX((tabs_LCM%values(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xm / critmass
+         IF (config_state%switch_rs .and. (fields%tabs_LCM%values(i,j,k) .le. rstmax) .and. (fields%tabs_LCM%values(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
+            realnfrag = MAX((fields%tabs_LCM%values(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xm / critmass
             Nfrag = INT(realnfrag, KIND=8)
             ! Cell-local MINLOC returns the particle index directly; correct SAM's extra offset.
             MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
@@ -2791,11 +2773,11 @@ END SUBROUTINE update_icebreak_sullivan
                cell_particles(i,j,k)%particles(n)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(n)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%density))**(1._real64/3._real64)
                cell_particles(i,j,k)%particles(n)%axis_c = cell_particles(i,j,k)%particles(n)%axis_a*remphi
             ENDIF
-            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
-            rs_prof(k) = rs_prof(k) + Nfrag
+            fields%rime_splinter_number%values(i,j,k) = fields%rime_splinter_number%values(i,j,k) + Nfrag
+            fields%rs_prof%values(1,1,k) = fields%rs_prof%values(1,1,k) + Nfrag
 
-         ELSEIF(config_state%switch_rs .and. (tabs_LCM%values(i,j,k) .le. rstmid) .and. (tabs_LCM%values(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
-            realnfrag = MAX((tabs_LCM%values(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xm / critmass
+         ELSEIF(config_state%switch_rs .and. (fields%tabs_LCM%values(i,j,k) .le. rstmid) .and. (fields%tabs_LCM%values(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
+            realnfrag = MAX((fields%tabs_LCM%values(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xm / critmass
             Nfrag = INT(realnfrag, KIND=8)
             MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
@@ -2819,8 +2801,8 @@ END SUBROUTINE update_icebreak_sullivan
                cell_particles(i,j,k)%particles(n)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(n)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%density))**(1._real64/3._real64)
                cell_particles(i,j,k)%particles(n)%axis_c = cell_particles(i,j,k)%particles(n)%axis_a*remphi
             ENDIF
-            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
-            rs_prof(k) = rs_prof(k) + Nfrag
+            fields%rime_splinter_number%values(i,j,k) = fields%rime_splinter_number%values(i,j,k) + Nfrag
+            fields%rs_prof%values(1,1,k) = fields%rs_prof%values(1,1,k) + Nfrag
          ENDIF
 
        ELSE
@@ -2830,8 +2812,8 @@ END SUBROUTINE update_icebreak_sullivan
           dqf = cell_particles(i,j,k)%particles(n)%weight * xn
 
       !Check rime splintering
-         IF (config_state%switch_rs .and. (tabs_LCM%values(i,j,k) .le. rstmax) .and. (tabs_LCM%values(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
-            realnfrag = MAX((tabs_LCM%values(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xn / critmass
+         IF (config_state%switch_rs .and. (fields%tabs_LCM%values(i,j,k) .le. rstmax) .and. (fields%tabs_LCM%values(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
+            realnfrag = MAX((fields%tabs_LCM%values(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xn / critmass
             Nfrag = INT(realnfrag, KIND=8)
             MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
@@ -2854,11 +2836,11 @@ END SUBROUTINE update_icebreak_sullivan
                cell_particles(i,j,k)%particles(n)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(n)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%density))**(1._real64/3._real64)
                cell_particles(i,j,k)%particles(n)%axis_c = cell_particles(i,j,k)%particles(n)%axis_a*remphi
             ENDIF
-            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
-            rs_prof(k) = rs_prof(k) + Nfrag
+            fields%rime_splinter_number%values(i,j,k) = fields%rime_splinter_number%values(i,j,k) + Nfrag
+            fields%rs_prof%values(1,1,k) = fields%rs_prof%values(1,1,k) + Nfrag
 
-         ELSEIF(config_state%switch_rs .and. (tabs_LCM%values(i,j,k) .le. rstmid) .and. (tabs_LCM%values(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
-            realnfrag = MAX((tabs_LCM%values(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xm / critmass
+         ELSEIF(config_state%switch_rs .and. (fields%tabs_LCM%values(i,j,k) .le. rstmid) .and. (fields%tabs_LCM%values(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
+            realnfrag = MAX((fields%tabs_LCM%values(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(n)%weight * xm / critmass
             Nfrag = INT(realnfrag, KIND=8)
             MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
@@ -2879,8 +2861,8 @@ END SUBROUTINE update_icebreak_sullivan
                cell_particles(i,j,k)%particles(n)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(n)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%density))**(1._real64/3._real64)
                cell_particles(i,j,k)%particles(n)%axis_c = cell_particles(i,j,k)%particles(n)%axis_a*remphi
             ENDIF
-            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
-            rs_prof(k) = rs_prof(k) + Nfrag
+            fields%rime_splinter_number%values(i,j,k) = fields%rime_splinter_number%values(i,j,k) + Nfrag
+            fields%rs_prof%values(1,1,k) = fields%rs_prof%values(1,1,k) + Nfrag
          ENDIF
 
        ENDIF
@@ -2934,8 +2916,8 @@ END SUBROUTINE update_icebreak_sullivan
           dqf = cell_particles(i,j,k)%particles(m)%weight * xn
 
          !Check rime splintering
-         IF (config_state%switch_rs .and. (tabs_LCM%values(i,j,k) .le. rstmax) .and. (tabs_LCM%values(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
-            realnfrag = MAX((tabs_LCM%values(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
+         IF (config_state%switch_rs .and. (fields%tabs_LCM%values(i,j,k) .le. rstmax) .and. (fields%tabs_LCM%values(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
+            realnfrag = MAX((fields%tabs_LCM%values(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
             Nfrag = INT(realnfrag, KIND=8)
             MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
@@ -2955,11 +2937,11 @@ END SUBROUTINE update_icebreak_sullivan
                cell_particles(i,j,k)%particles(m)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(m)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%density))**(1._real64/3._real64)
                cell_particles(i,j,k)%particles(m)%axis_c = cell_particles(i,j,k)%particles(m)%axis_a*remphi
             ENDIF
-            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
-            rs_prof(k) = rs_prof(k) + Nfrag
+            fields%rime_splinter_number%values(i,j,k) = fields%rime_splinter_number%values(i,j,k) + Nfrag
+            fields%rs_prof%values(1,1,k) = fields%rs_prof%values(1,1,k) + Nfrag
 
-         ELSEIF(config_state%switch_rs .and. (tabs_LCM%values(i,j,k) .le. rstmid) .and. (tabs_LCM%values(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
-            realnfrag = MAX((tabs_LCM%values(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
+         ELSEIF(config_state%switch_rs .and. (fields%tabs_LCM%values(i,j,k) .le. rstmid) .and. (fields%tabs_LCM%values(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
+            realnfrag = MAX((fields%tabs_LCM%values(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
             Nfrag = INT(realnfrag, KIND=8)
             MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
@@ -2980,8 +2962,8 @@ END SUBROUTINE update_icebreak_sullivan
                cell_particles(i,j,k)%particles(m)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(m)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%density))**(1._real64/3._real64)
                cell_particles(i,j,k)%particles(m)%axis_c = cell_particles(i,j,k)%particles(m)%axis_a*remphi
             ENDIF
-            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
-            rs_prof(k) = rs_prof(k) + Nfrag
+            fields%rime_splinter_number%values(i,j,k) = fields%rime_splinter_number%values(i,j,k) + Nfrag
+            fields%rs_prof%values(1,1,k) = fields%rs_prof%values(1,1,k) + Nfrag
          ENDIF
        ELSE
           cell_particles(i,j,k)%particles(m)%rimed_mass  = REAL( cell_particles(i,j,k)%particles(m)%weight * xm + cell_particles(i,j,k)%particles(m)%weight * xrn, KIND=real64 ) != cell_particles(i,j,k)%particles(m)%weight * ( xm + xrn )
@@ -2990,8 +2972,8 @@ END SUBROUTINE update_icebreak_sullivan
           dqf = cell_particles(i,j,k)%particles(m)%weight * xm
 
          !Check rime splintering
-         IF (config_state%switch_rs .and. (tabs_LCM%values(i,j,k) .le. rstmax) .and. (tabs_LCM%values(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
-            realnfrag = MAX((tabs_LCM%values(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xm / critmass
+         IF (config_state%switch_rs .and. (fields%tabs_LCM%values(i,j,k) .le. rstmax) .and. (fields%tabs_LCM%values(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
+            realnfrag = MAX((fields%tabs_LCM%values(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xm / critmass
             Nfrag = INT(realnfrag, KIND=8)
             MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
@@ -3011,11 +2993,11 @@ END SUBROUTINE update_icebreak_sullivan
                cell_particles(i,j,k)%particles(m)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(m)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%density))**(1._real64/3._real64)
                cell_particles(i,j,k)%particles(m)%axis_c = cell_particles(i,j,k)%particles(m)%axis_a*remphi
             ENDIF
-            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
-            rs_prof(k) = rs_prof(k) + Nfrag
+            fields%rime_splinter_number%values(i,j,k) = fields%rime_splinter_number%values(i,j,k) + Nfrag
+            fields%rs_prof%values(1,1,k) = fields%rs_prof%values(1,1,k) + Nfrag
 
-         ELSEIF(config_state%switch_rs .and. (tabs_LCM%values(i,j,k) .le. rstmid) .and. (tabs_LCM%values(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
-            realnfrag = MAX((tabs_LCM%values(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
+         ELSEIF(config_state%switch_rs .and. (fields%tabs_LCM%values(i,j,k) .le. rstmid) .and. (fields%tabs_LCM%values(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
+            realnfrag = MAX((fields%tabs_LCM%values(i,j,k) - rstmin) / (3._real64), 0.0_real64) * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
             Nfrag = INT(realnfrag, KIND=8)
             MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
@@ -3036,8 +3018,8 @@ END SUBROUTINE update_icebreak_sullivan
                cell_particles(i,j,k)%particles(m)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(m)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%density))**(1._real64/3._real64)
                cell_particles(i,j,k)%particles(m)%axis_c = cell_particles(i,j,k)%particles(m)%axis_a*remphi
             ENDIF
-            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
-            rs_prof(k) = rs_prof(k) + Nfrag
+            fields%rime_splinter_number%values(i,j,k) = fields%rime_splinter_number%values(i,j,k) + Nfrag
+            fields%rs_prof%values(1,1,k) = fields%rs_prof%values(1,1,k) + Nfrag
          ENDIF
        ENDIF
 
@@ -3095,8 +3077,8 @@ END SUBROUTINE update_icebreak_sullivan
           dqf = xm * ( cell_particles(i,j,k)%particles(m)%weight + cell_particles(i,j,k)%particles(n)%weight )
 
          !Check rime splintering
-         IF (config_state%switch_rs .and. (tabs_LCM%values(i,j,k) .le. rstmax) .and. (tabs_LCM%values(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
-            realnfrag = MAX((tabs_LCM%values(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(n)%weight * xm / critmass !Double this since we've previously halved particle n's multiplicity.
+         IF (config_state%switch_rs .and. (fields%tabs_LCM%values(i,j,k) .le. rstmax) .and. (fields%tabs_LCM%values(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
+            realnfrag = MAX((fields%tabs_LCM%values(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(n)%weight * xm / critmass !Double this since we've previously halved particle n's multiplicity.
             Nfrag = INT(realnfrag, KIND=8)
             MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
@@ -3116,11 +3098,11 @@ END SUBROUTINE update_icebreak_sullivan
                cell_particles(i,j,k)%particles(n)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(n)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%density))**(1._real64/3._real64)
                cell_particles(i,j,k)%particles(n)%axis_c = cell_particles(i,j,k)%particles(n)%axis_a*remphi
             ENDIF
-            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
-            rs_prof(k) = rs_prof(k) + Nfrag
+            fields%rime_splinter_number%values(i,j,k) = fields%rime_splinter_number%values(i,j,k) + Nfrag
+            fields%rs_prof%values(1,1,k) = fields%rs_prof%values(1,1,k) + Nfrag
 
-         ELSEIF(config_state%switch_rs .and. (tabs_LCM%values(i,j,k) .le. rstmid) .and. (tabs_LCM%values(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
-            realnfrag = MAX((tabs_LCM%values(i,j,k) - rstmin) / (3._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(n)%weight * xm / critmass !Double this since we've previously halved particle n's multiplicity.
+         ELSEIF(config_state%switch_rs .and. (fields%tabs_LCM%values(i,j,k) .le. rstmid) .and. (fields%tabs_LCM%values(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
+            realnfrag = MAX((fields%tabs_LCM%values(i,j,k) - rstmin) / (3._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(n)%weight * xm / critmass !Double this since we've previously halved particle n's multiplicity.
             Nfrag = INT(realnfrag, KIND=8)
             MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
@@ -3141,8 +3123,8 @@ END SUBROUTINE update_icebreak_sullivan
                cell_particles(i,j,k)%particles(n)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(n)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(n)%weight * cell_particles(i,j,k)%particles(n)%density))**(1._real64/3._real64)
                cell_particles(i,j,k)%particles(n)%axis_c = cell_particles(i,j,k)%particles(n)%axis_a*remphi
             ENDIF
-            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
-            rs_prof(k) = rs_prof(k) + Nfrag
+            fields%rime_splinter_number%values(i,j,k) = fields%rime_splinter_number%values(i,j,k) + Nfrag
+            fields%rs_prof%values(1,1,k) = fields%rs_prof%values(1,1,k) + Nfrag
          ENDIF
        ELSE
           cell_particles(i,j,k)%particles(m)%rimed_mass  = ( xrm + xn ) * cell_particles(i,j,k)%particles(n)%weight
@@ -3150,8 +3132,8 @@ END SUBROUTINE update_icebreak_sullivan
           dqf = xn * ( cell_particles(i,j,k)%particles(m)%weight + cell_particles(i,j,k)%particles(n)%weight )
 
          !Check rime splintering
-         IF (config_state%switch_rs .and. (tabs_LCM%values(i,j,k) .le. rstmax) .and. (tabs_LCM%values(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
-            realnfrag = MAX((tabs_LCM%values(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
+         IF (config_state%switch_rs .and. (fields%tabs_LCM%values(i,j,k) .le. rstmax) .and. (fields%tabs_LCM%values(i,j,k) .ge. rstmid) .and. (r_k .ge. 12.0e-6_real64)) THEN !Do rime splintering if temperature between -3 and -5 degrees Celsius and droplet size > 24 um
+            realnfrag = MAX((fields%tabs_LCM%values(i,j,k) - rstmax) / (-2._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
             Nfrag = INT(realnfrag, KIND=8)
             MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
@@ -3171,11 +3153,11 @@ END SUBROUTINE update_icebreak_sullivan
                cell_particles(i,j,k)%particles(m)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(m)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%density))**(1._real64/3._real64)
                cell_particles(i,j,k)%particles(m)%axis_c = cell_particles(i,j,k)%particles(m)%axis_a*remphi
             ENDIF
-            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
-            rs_prof(k) = rs_prof(k) + Nfrag
+            fields%rime_splinter_number%values(i,j,k) = fields%rime_splinter_number%values(i,j,k) + Nfrag
+            fields%rs_prof%values(1,1,k) = fields%rs_prof%values(1,1,k) + Nfrag
 
-         ELSEIF(config_state%switch_rs .and. (tabs_LCM%values(i,j,k) .le. rstmid) .and. (tabs_LCM%values(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
-            realnfrag = MAX((tabs_LCM%values(i,j,k) - rstmin) / (3._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
+         ELSEIF(config_state%switch_rs .and. (fields%tabs_LCM%values(i,j,k) .le. rstmid) .and. (fields%tabs_LCM%values(i,j,k) .ge. rstmin) .and. (r_k .ge. 12.0e-6_real64)) THEN !Ditto for temperature between -5 and -8 degrees Celsius
+            realnfrag = MAX((fields%tabs_LCM%values(i,j,k) - rstmin) / (3._real64), 0.0_real64) * 2.0_real64 * cell_particles(i,j,k)%particles(m)%weight * xn / critmass
             Nfrag = INT(realnfrag, KIND=8)
             MinN = MINLOC(cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%mass_water, mask = (cell_particles(i,j,k)%particles(1:cell_particles(i,j,k)%count)%particle_type .lt. 0), dim = 1) !Assign splinters to smallest ice particle in gridbox
             IF (MinN .gt. 0) THEN !Matching particle found in gridbox
@@ -3196,8 +3178,8 @@ END SUBROUTINE update_icebreak_sullivan
                cell_particles(i,j,k)%particles(m)%axis_a = (3.0_real64 * cell_particles(i,j,k)%particles(m)%mass_water / (remphi * 4.0_real64 * pi * cell_particles(i,j,k)%particles(m)%weight * cell_particles(i,j,k)%particles(m)%density))**(1._real64/3._real64)
                cell_particles(i,j,k)%particles(m)%axis_c = cell_particles(i,j,k)%particles(m)%axis_a*remphi
             ENDIF
-            rime_splinter_number(i,j,k) = rime_splinter_number(i,j,k) + Nfrag
-            rs_prof(k) = rs_prof(k) + Nfrag
+            fields%rime_splinter_number%values(i,j,k) = fields%rime_splinter_number%values(i,j,k) + Nfrag
+            fields%rs_prof%values(1,1,k) = fields%rs_prof%values(1,1,k) + Nfrag
          ENDIF
        ENDIF
 !
@@ -3216,16 +3198,16 @@ END SUBROUTINE update_icebreak_sullivan
     ENDIF
 !
 !--    Riming and freezing profile
-       rim_prof(k) = rim_prof(k) + dqf
-       frz_prof(k) = frz_prof(k) + dqf
-       riming_mass(i,j,k) = riming_mass(i,j,k) + dqf
+       fields%rim_prof%values(1,1,k) = fields%rim_prof%values(1,1,k) + dqf
+       fields%frz_prof%values(1,1,k) = fields%frz_prof%values(1,1,k) + dqf
+       fields%riming_mass%values(i,j,k) = fields%riming_mass%values(i,j,k) + dqf
 !
 !-- Compute change of temperature due to freezing
-    tabs_LCM%values(i,j,k)             = tabs_LCM%values(i,j,k) + ( fac_fus * dqf ) / ( REAL(grid_state%dV(k), KIND=real64) * host_fields%density%values(1,1,k) )
-    absolute_supersaturation(i,j,k)      = qv_LCM%values(i,j,k) - qsatw( tabs_LCM%values(i,j,k), host_fields%pressure%values(1,1,k) ) !absolute supersaturation
-    last_temperature(i,j,k)   = tabs_LCM%values(i,j,k) ! temperature at last timestep
+    fields%tabs_LCM%values(i,j,k)             = fields%tabs_LCM%values(i,j,k) + ( fac_fus * dqf ) / ( REAL(grid_state%dV(k), KIND=real64) * fields%density%values(1,1,k) )
+    fields%absolute_supersaturation%values(i,j,k)      = fields%qv_LCM%values(i,j,k) - qsatw( fields%tabs_LCM%values(i,j,k), fields%pressure%values(1,1,k) ) !absolute supersaturation
+    fields%last_temperature%values(i,j,k)   = fields%tabs_LCM%values(i,j,k) ! temperature at last timestep
 
-    relative_supersaturation(i,j,k)    = absolute_supersaturation(i,j,k) / qsatw( tabs_LCM%values(i,j,k), host_fields%pressure%values(1,1,k) ) !relative supersaturation
+    fields%relative_supersaturation%values(i,j,k)    = fields%absolute_supersaturation%values(i,j,k) / qsatw( fields%tabs_LCM%values(i,j,k), fields%pressure%values(1,1,k) ) !relative supersaturation
 
  END SUBROUTINE update_riming
 
