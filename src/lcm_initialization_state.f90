@@ -4,7 +4,7 @@
 !! call lcm_initialize after atmospheric fields have also been supplied. The
 !! timestep path may then assume LCM-owned storage exists.
 module lcm_initialization_state
-   use iso_fortran_env, only: int64
+   use iso_fortran_env, only: int64, real32
    use lcm_config_state, only: config_is_set, config_state
    use lcm_host_fields, only: host_fields
    use lcm_microphysics_state, only: lcm_initialize_microphysics_state
@@ -94,6 +94,49 @@ contains
 
       if (config_state%nzl > grid_state%grid%nz) then
          error stop "LCM nzl must not exceed the vertical grid size"
+      endif
+
+      if (config_state%out3d_fast%dt < 0.0_real32) then
+         error stop "LCM out3d_fast%dt is negative"
+      endif
+      if (config_state%out3d_slow%dt < 0.0_real32) then
+         error stop "LCM out3d_slow%dt is negative"
+      endif
+      if (config_state%out2d_fast%dt < 0.0_real32) then
+         error stop "LCM out2d_fast%dt is negative"
+      endif
+      if (config_state%out2d_slow%dt < 0.0_real32) then
+         error stop "LCM out2d_slow%dt is negative"
+      endif
+      if (config_state%out3d_slow%dt < config_state%out3d_fast%dt) then
+         error stop "LCM out3d_slow%dt is smaller than out3d_fast%dt"
+      endif
+      if (config_state%out2d_slow%dt < config_state%out2d_fast%dt) then
+         error stop "LCM out2d_slow%dt is smaller than out2d_fast%dt"
+      endif
+      if (trim(config_state%out3d_fast%filename_type) /= 'hms') then
+         if (trim(config_state%out3d_fast%filename_type) /= 'sec') then
+            error stop "LCM out3d_fast%filename_type is unknown: " &
+                        // trim(config_state%out3d_fast%filename_type)
+         endif
+      endif
+      if (trim(config_state%out3d_slow%filename_type) /= 'hms') then
+         if (trim(config_state%out3d_slow%filename_type) /= 'sec') then
+            error stop "LCM out3d_slow%filename_type is unknown: " &
+                        // trim(config_state%out3d_slow%filename_type)
+         endif
+      endif
+      if (trim(config_state%out2d_fast%filename_type) /= 'hms') then
+         if (trim(config_state%out2d_fast%filename_type) /= 'sec') then
+            error stop "LCM out2d_fast%filename_type is unknown: " &
+                        // trim(config_state%out2d_fast%filename_type)
+         endif
+      endif
+      if (trim(config_state%out2d_slow%filename_type) /= 'hms') then
+         if (trim(config_state%out2d_slow%filename_type) /= 'sec') then
+            error stop "LCM out2d_slow%filename_type is unknown: " &
+                        // trim(config_state%out2d_slow%filename_type)
+         endif
       endif
    end subroutine validate_runtime_configuration_inputs
 

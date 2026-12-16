@@ -1,17 +1,27 @@
 !> LCM-owned atmospheric field state supplied by the host model.
 module lcm_host_fields
    use iso_fortran_env, only: real64
-   use lcm_types, only: lcm_var_t, lcm_host_fields_t
+   use lcm_types, only: lcm_var_t, lcm_host_fields_t, lcm_diag_fields_t, lcm_list_fields_t
 
    implicit none
    private
 
    public :: host_fields
+   public :: diag_fields
+   public :: list_host_fields
+   public :: list_diag_fields
    public :: lcm_set_field
    public :: lcm_configure_field_shapes
+   public :: lcm_point_list_fields
 
    ! Writable through the host facade so callers can pass individual variables.
-   type(lcm_host_fields_t), save :: host_fields
+   type(lcm_host_fields_t), target, save :: host_fields
+   ! Diagnostic fields calculated and used anywhere inside LCM
+   type(lcm_diag_fields_t), target, save :: diag_fields
+
+   ! lists of individual fields for looping & var_name searching
+   type(lcm_list_fields_t) :: list_host_fields(9)
+   type(lcm_list_fields_t) :: list_diag_fields(1)
 
 contains
 
@@ -28,7 +38,23 @@ contains
       host_fields%dry_air_density%expected_shape = [nx,ny,nz]
       host_fields%pressure%expected_shape = [1,1,nz]
       host_fields%density%expected_shape = [1,1,nz]
+
+      diag_fields%temp%expected_shape = [nx,ny,nz]
    end subroutine lcm_configure_field_shapes
+
+   subroutine lcm_point_list_fields()
+      list_host_fields(1)%p => host_fields%u
+      list_host_fields(2)%p => host_fields%v
+      list_host_fields(3)%p => host_fields%w
+      list_host_fields(4)%p => host_fields%static_energy
+      list_host_fields(5)%p => host_fields%qv
+      list_host_fields(6)%p => host_fields%cloud_liquid
+      list_host_fields(7)%p => host_fields%dry_air_density
+      list_host_fields(8)%p => host_fields%pressure
+      list_host_fields(9)%p => host_fields%density
+
+      list_diag_fields(1)%p => diag_fields%temp
+   end subroutine lcm_point_list_fields
 
    !> Copy one explicitly selected variable into LCM-owned storage.
    !! Its expected shape must be configured before the first copy.

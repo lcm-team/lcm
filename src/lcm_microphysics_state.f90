@@ -5,8 +5,10 @@
 !! lifecycle. Host atmospheric fields remain owned by lcm_host_fields.
 module lcm_microphysics_state
    use iso_fortran_env, only: real64
+   use lcm_types, only: lcm_var_t, lcm_grid_t
    use lcm_config_state, only: config_state
    use lcm_grid_state, only: grid_state
+   use lcm_host_fields, only: host_fields, diag_fields
 
    implicit none
    private
@@ -16,6 +18,7 @@ module lcm_microphysics_state
    public :: lcm_get_cell_mean_history
    public :: lcm_reset_condensation_diagnostics
    public :: lcm_add_condensation_diagnostics
+   public :: lcm_calc_diag_field
 
    real(real64), allocatable :: transported_temperature(:,:,:)
    real(real64), allocatable :: transported_pressure(:,:,:)
@@ -66,6 +69,8 @@ contains
       endif
       allocate(condensation_mass(nx,ny,nz), evaporation_mass(nx,ny,nz), &
                activation_weight(nx,ny,nz), deactivation_weight(nx,ny,nz))
+
+      allocate(diag_fields%temp%values(nx,ny,nz))
    end subroutine lcm_initialize_microphysics_state
 
    !> Return the host-supplied transported previous state for non-LEM growth.
@@ -110,5 +115,22 @@ contains
       activation_weight(i,j,k) = activation_weight(i,j,k) + activation
       deactivation_weight(i,j,k) = deactivation_weight(i,j,k) + deactivation
    end subroutine lcm_add_condensation_diagnostics
+
+   subroutine lcm_calc_diag_field(variable, localgrid)
+      use lcm_parameters, only: gravity, specific_heat_dry_air
+      type(lcm_var_t), intent(inout) :: variable
+      type(lcm_grid_t), intent(in)   :: localgrid
+      integer :: i, j, k
+
+      select case (trim(variable%var_name))
+      case ('temperature')
+         do j = 1, localgrid%ny_local
+            do i = 1, localgrid%nx_local
+               variable%values(i,j,:) = host_fields%static_energy%values(i,j,:)  &
+                                       - gravity * localgrid%z_center(:) / specific_heat_dry_air
+            enddo
+         enddo
+      end select
+   end subroutine lcm_calc_diag_field
 
 end module lcm_microphysics_state

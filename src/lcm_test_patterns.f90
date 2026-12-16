@@ -5,7 +5,7 @@ module lcm_test_patterns
 
    use lcm_types,          only: lcm_grid_t
    use lcm_grid_state,     only: grid_state
-   use lcm_field_state,    only: field_state
+   use lcm_host_fields,    only: host_fields
    use lcm_parallel_state, only: parallel_state, lcm_parallel_t
 
    implicit none
@@ -52,7 +52,7 @@ contains
 
                   f = outline + eyes + mouth + 0.2d0*u + 0.1d0*v + 0.1d0*real(k-1, real64)/real(grid_state%grid%nz, real64)
                   f = min(max(f, 0.0d0), 1.0d0)
-                  field_state%qv(i,j,k) = field_state%qv(i,j,k) + f * 1.0e-4
+                  host_fields%qv%values(i,j,k) = host_fields%qv%values(i,j,k) + f * 1.0e-4
                enddo
             enddo
          enddo
