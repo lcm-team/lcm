@@ -61,6 +61,14 @@ contains
       fields%rim_prof%expected_shape = [1,1,nz]
       fields%frz_prof%expected_shape = [1,1,nz]
       fields%rs_prof%expected_shape = [1,1,nz]
+      fields%reference_temperature%expected_shape = [1,1,nz]
+      fields%liquid_sedimentation_flux%expected_shape = [nx,ny,nz]
+      fields%ice_sedimentation_flux%expected_shape = [nx,ny,nz]
+      fields%cold_sedimentation_flux%expected_shape = [nx,ny,nz]
+      fields%warm_sedimentation_flux%expected_shape = [nx,ny,nz]
+      fields%sfx_prof%expected_shape = [1,1,nz]
+      fields%precsfc%expected_shape = [nx,ny,1]
+      fields%prec_xy%expected_shape = [nx,ny,1]
    end subroutine lcm_configure_field_shapes
 
    !> Allocate from the configured shape, or validate and retain existing storage.

@@ -109,6 +109,8 @@ contains
       call lcm_set_field(fields%static_energy_host, minimal_host_static_energy)
       call lcm_set_field(fields%qv_host, minimal_host_qv)
       call lcm_set_field(fields%pressure, reshape(minimal_host_pressure, [1,1,size(minimal_host_pressure)]))
+      call lcm_set_field(fields%reference_temperature, &
+         reshape(minimal_host_temperature(1,1,:), [1,1,minimal_host_nz]))
       call lcm_set_field(fields%density, reshape(minimal_host_density, [1,1,size(minimal_host_density)]))
       call lcm_set_thermodynamic_history(minimal_host_temperature, &
          spread(spread(minimal_host_pressure, 1, minimal_host_ny_local), 1, minimal_host_nx_local), &

@@ -84,6 +84,13 @@ contains
       call lcm_allocate_field(fields%rim_prof, initial_value=0.0_real64)
       call lcm_allocate_field(fields%frz_prof, initial_value=0.0_real64)
       call lcm_allocate_field(fields%rs_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%liquid_sedimentation_flux, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%ice_sedimentation_flux, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%cold_sedimentation_flux, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%warm_sedimentation_flux, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%sfx_prof, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%precsfc, initial_value=0.0_real64)
+      call lcm_allocate_field(fields%prec_xy, initial_value=0.0_real64)
       call lcm_reset_condensation_diagnostics()
    end subroutine lcm_initialize_microphysics_state
 
@@ -119,6 +126,10 @@ contains
          fields%d2_number%values = 0.0_real64
          fields%riming_mass%values = 0.0_real64
          fields%rime_splinter_number%values = 0.0_real64
+         fields%liquid_sedimentation_flux%values = 0.0_real64
+         fields%ice_sedimentation_flux%values = 0.0_real64
+         fields%cold_sedimentation_flux%values = 0.0_real64
+         fields%warm_sedimentation_flux%values = 0.0_real64
          diagnostic_step_count = 0
          diagnostic_elapsed_time = 0.0_real64
       endif
@@ -135,6 +146,11 @@ contains
       fields%rim_prof%values(1,1,:) = 0.0_real64
       fields%frz_prof%values(1,1,:) = 0.0_real64
       fields%rs_prof%values(1,1,:) = 0.0_real64
+
+      ! Sedimentation profile and bottom-layer diagnostics also describe one step.
+      fields%sfx_prof%values = 0.0_real64
+      fields%precsfc%values = 0.0_real64
+      fields%prec_xy%values = 0.0_real64
 
       diagnostic_step_count = diagnostic_step_count + 1
       diagnostic_elapsed_time = diagnostic_elapsed_time + time_step
