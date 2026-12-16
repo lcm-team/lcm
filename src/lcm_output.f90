@@ -160,7 +160,7 @@ contains
 
          !> write global attributes
 
-         call nc_def_global_attr(ncid, 'title', 'Output file for 3d fields created from LCM')
+         call nc_def_global_attr(ncid, 'title', 'Output file of 3d fields created from LCM')
          call nc_def_global_attr(ncid, 'source', 'DALES-LCM')
          call nc_def_global_attr(ncid, 'institution',                   &
            'Institut für Meteorologie | Freie Universität Berlin')
@@ -205,6 +205,8 @@ contains
          call nc_write_var3d(ncid, list_out_fields(n)%p,                     &
                              parallel_state%internode%rank, len_node_x,    &
                              len_global_x, len_global_y, len_global_z)
+         if (allocated(list_out_fields(n)%p%values_nodewise_agg)) &
+            deallocate(list_out_fields(n)%p%values_nodewise_agg)
       enddo
 
       call nc_wrap(nf90_close(ncid))
@@ -335,10 +337,12 @@ contains
 
       if (intranode%rank == 0) then
          allocate(node_buffer1d(n_local*intranode%size))
-         allocate(variable%values_nodewise_agg(                   &
-                     intranode%dimensions(1)*localgrid%nx_local,  &
-                     intranode%dimensions(2)*localgrid%ny_local,  &
-                     localgrid%nz))
+         if (.not. allocated(variable%values_nodewise_agg)) then
+            allocate(variable%values_nodewise_agg(                   &
+                        intranode%dimensions(1)*localgrid%nx_local,  &
+                        intranode%dimensions(2)*localgrid%ny_local,  &
+                        localgrid%nz))
+         endif
 
          call MPI_Gather(real(variable%values, kind=real32), n_local, MPI_REAL,  &
                          node_buffer1d, n_local, MPI_REAL,                       &
