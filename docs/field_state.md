@@ -30,10 +30,34 @@ The public named constants describe host exchange:
 
 These are descriptive metadata. They do not execute coupling, decide file-output
 selection, classify a quantity as prognostic/diagnostic, or reset storage.
-`lcm_set_field` copies an explicitly selected variable after checking its
-configured shape. It preserves all metadata and existing storage. Host arrays
-need no `TARGET` attribute and may be temporary or noncontiguous sections.
+`lcm_allocate_field(variable, initial_value)` allocates from `expected_shape`,
+which the caller configures before allocation. If values already exist, their
+shape must match the configured shape; the helper preserves that storage and
+its contents.
+The optional `initial_value` is applied only to newly allocated values. Without
+it, new values must be populated before reading. Repeated allocation requests
+never reset a working field or a diagnostic.
+
+`lcm_set_field(variable, values)` is a checked array copy usable with any
+`lcm_var_t`, including host inputs and independently computed arrays. It checks
+the supplied shape, uses `lcm_allocate_field` to allocate or validate storage,
+and copies the values in place. It preserves all metadata and existing storage.
+Coupling direction does not restrict this generic operation or trigger other
+field updates. Host arrays need no `TARGET` attribute and may be temporary or
+noncontiguous sections.
 Coupling policy can be configured at setup for the selected host adapter.
+
+For example, after configuring the expected shape:
+
+```fortran
+call lcm_allocate_field(variable, initial_value=0.0_real64)
+! Later, compute directly into variable%values or copy a supplied array:
+call lcm_set_field(variable, supplied_values)
+```
+
+Both helpers are exported by `lcm_host_interface`. Neither configures shapes,
+refreshes other fields, resets diagnostic intervals or registers file output.
+Initialization and reset routines remain responsible for their own lifecycles.
 
 ## Distinct states in one container
 

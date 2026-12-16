@@ -10,7 +10,7 @@ module lcm_host_interface
    use lcm_initialization_state, only: lcm_configure_runtime, lcm_initialize, &
                                        lcm_pass_timer_routines
    use lcm_advance_mod, only: lcm_advance
-   use lcm_fields, only: fields, lcm_set_field
+   use lcm_fields, only: fields, lcm_set_field, lcm_allocate_field
    use lcm_microphysics_state, only: lcm_set_thermodynamic_history
    use lcm_coupling, only: lcm_couple_to_host
 
@@ -37,6 +37,7 @@ module lcm_host_interface
    public :: lcm_set_lem_environment
    public :: lcm_advance
    public :: fields
+   public :: lcm_allocate_field
    public :: lcm_set_field
    public :: lcm_set_thermodynamic_history
    public :: lcm_couple_to_host

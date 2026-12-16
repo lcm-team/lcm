@@ -638,6 +638,38 @@ add_test(
   COMMAND test_field_copy
 )
 
+add_executable(test_field_storage
+  tests/unit/test_field_storage.f90
+)
+
+target_link_libraries(test_field_storage PRIVATE lcm)
+
+set_target_properties(test_field_storage
+  PROPERTIES
+    Fortran_MODULE_DIRECTORY "${CMAKE_Fortran_MODULE_DIRECTORY}"
+)
+
+add_test(NAME field_storage COMMAND test_field_storage)
+
+foreach(field_storage_mode IN ITEMS
+    allocate_existing_shape_mismatch
+    set_existing_shape_mismatch
+    set_input_shape_mismatch)
+  if(field_storage_mode MATCHES "existing_shape_mismatch")
+    set(field_storage_error "LCM invalid_field allocated field shape does not match its configured size")
+  else()
+    set(field_storage_error "LCM invalid_field field shape does not match its configured size")
+  endif()
+  add_test(
+    NAME field_storage_${field_storage_mode}
+    COMMAND ${CMAKE_COMMAND}
+            "-DTEST_EXECUTABLE=$<TARGET_FILE:test_field_storage>"
+            "-DMODE=${field_storage_mode}"
+            "-DEXPECTED_ERROR=${field_storage_error}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/check_field_storage_failure.cmake
+  )
+endforeach()
+
 add_executable(test_velocity_interpolation
   tests/unit/test_velocity_interpolation.f90
 )

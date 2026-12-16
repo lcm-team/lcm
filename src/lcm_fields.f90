@@ -7,6 +7,7 @@ module lcm_fields
    private
 
    public :: fields
+   public :: lcm_allocate_field
    public :: lcm_set_field
    public :: lcm_configure_field_shapes
 
@@ -43,9 +44,28 @@ contains
       fields%deactivation_weight%expected_shape = [nx,ny,nz]
    end subroutine lcm_configure_field_shapes
 
-   !> Copy one explicitly selected variable into LCM-owned storage.
-   !! Its expected shape must be configured before the first copy.
-   !! Only values are updated; metadata and the allocated shape are preserved.
+   !> Allocate from the configured shape, or validate and retain existing storage.
+   !! initial_value is applied only to newly allocated values. Repeated calls
+   !! preserve data and metadata; resetting a field remains an explicit operation.
+   subroutine lcm_allocate_field(variable, initial_value)
+      type(lcm_var_t), intent(inout) :: variable
+      real(real64), intent(in), optional :: initial_value
+
+      if (allocated(variable%values)) then
+         if (any(shape(variable%values) /= variable%expected_shape)) then
+            error stop "LCM " // trim(variable%var_name) // " allocated field shape does not match its configured size"
+         endif
+         return
+      endif
+
+      allocate(variable%values(variable%expected_shape(1), variable%expected_shape(2), variable%expected_shape(3)))
+      if (present(initial_value)) variable%values = initial_value
+   end subroutine lcm_allocate_field
+
+   !> Checked array copy into any explicitly selected variable, including inputs.
+   !! Its expected shape must be configured before the first copy. Missing storage
+   !! is allocated; existing storage and all metadata are preserved. Coupling
+   !! direction neither restricts this generic copy nor triggers a host refresh.
    subroutine lcm_set_field(variable, field)
       type(lcm_var_t), intent(inout) :: variable
       real(real64), intent(in) :: field(:,:,:)
@@ -53,7 +73,7 @@ contains
       if (any(shape(field) /= variable%expected_shape)) then
          error stop "LCM " // trim(variable%var_name) // " field shape does not match its configured size"
       endif
-      if (.not. allocated(variable%values)) allocate(variable%values, mold=field)
+      call lcm_allocate_field(variable)
       variable%values(:,:,:) = field
    end subroutine lcm_set_field
 

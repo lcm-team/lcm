@@ -6,7 +6,7 @@
 !! this module manages the history and diagnostic lifecycle.
 module lcm_microphysics_state
    use iso_fortran_env, only: real64
-   use lcm_fields, only: fields, lcm_set_field
+   use lcm_fields, only: fields, lcm_set_field, lcm_allocate_field
    use lcm_config_state, only: config_state
    use lcm_grid_state, only: grid_state
 
@@ -41,23 +41,22 @@ contains
 
    !> Allocate process history and diagnostic accumulators during LCM init.
    subroutine lcm_initialize_microphysics_state()
-      integer :: nx, ny, nz
-
       if (allocated(fields%condensation_mass%values)) then
          error stop 'LCM microphysics state has already been initialized'
       endif
 
-      nx = grid_state%grid%nx_local
-      ny = grid_state%grid%ny_local
-      nz = grid_state%grid%nz
       if (.not. config_state%switch_lem_micro .and. .not. allocated(fields%transported_temperature%values)) then
          error stop 'LCM non-LEM microphysics requires transported thermodynamic history'
       endif
-      allocate(fields%condensation_mass%values(nx,ny,nz), fields%evaporation_mass%values(nx,ny,nz), &
-               fields%activation_weight%values(nx,ny,nz), fields%deactivation_weight%values(nx,ny,nz))
-      allocate(fields%tabs_LCM%values(nx,ny,nz), fields%qv_LCM%values(nx,ny,nz), &
-               fields%absolute_supersaturation%values(nx,ny,nz), fields%relative_supersaturation%values(nx,ny,nz), &
-               fields%last_temperature%values(nx,ny,nz))
+      call lcm_allocate_field(fields%condensation_mass)
+      call lcm_allocate_field(fields%evaporation_mass)
+      call lcm_allocate_field(fields%activation_weight)
+      call lcm_allocate_field(fields%deactivation_weight)
+      call lcm_allocate_field(fields%tabs_LCM)
+      call lcm_allocate_field(fields%qv_LCM)
+      call lcm_allocate_field(fields%absolute_supersaturation)
+      call lcm_allocate_field(fields%relative_supersaturation)
+      call lcm_allocate_field(fields%last_temperature)
       call lcm_reset_condensation_diagnostics()
    end subroutine lcm_initialize_microphysics_state
 

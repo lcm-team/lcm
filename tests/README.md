@@ -20,6 +20,7 @@ The tests are grouped by the behavior they verify.
 | Test | Verifies |
 |---|---|
 | `test_saturation` | All eight saturation helpers against 39 frozen cases from pinned SAM `SRC/sat.f90`, with pressure adapted from hPa to Pa |
+| `test_field_storage` | Allocation from configured shape, optional first-allocation initialization, retained data/references/metadata, and exact errors for mismatched input or allocated shapes |
 | `test_particle_cell_ownership`, `test_particle_cell_removal` | Local cell ownership and removal |
 | `test_particle_migration_metadata` | Metadata updates during migration |
 | `test_outgoing_particle_message_packing`, `test_particle_message`, `test_particle_mpi_datatype` | MPI message contents and datatype layout |

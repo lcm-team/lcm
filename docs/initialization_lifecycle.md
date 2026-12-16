@@ -69,7 +69,8 @@ The public setter accepts only 3D arrays. The host explicitly reshapes any
 call lcm_set_field(fields%pressure, reshape(pressure, [1,1,nz]))
 ```
 
-A zero-sized storage dimension would contain no values and is rejected.
+A zero-sized storage dimension would contain no values; unused storage axes
+use a singleton extent of one.
 Output dimensions must describe the physical field, rather than its storage
 rank: pressure and density remain vertical profiles, with only `z` (and `time`
 when recorded over time). A writer should use `variable%values(1,1,:)` for that profile;
@@ -95,18 +96,27 @@ these members can be passed as destinations; hosts should use the setter to
 preserve shape checks and keep metadata unchanged. Values are independently
 allocated copies, not aliases of host memory.
 
-`lcm_set_grid` configures each atmospheric variable's `expected_shape` once,
+`lcm_set_grid` configures each variable's `expected_shape` once,
 including face staggering and `(1,1,nz)` profiles. It does not allocate values,
-so optional inputs remain absent until supplied. Each setter call only checks
-the input shape against `expected_shape`, and allocates on its first copy.
-Unconfigured sizes default to `-1`, so the same comparison rejects them too.
-Later updates cannot resize the array. The setter does not interpret dimension names; they are descriptive output metadata.
+so optional inputs remain absent until supplied. `lcm_allocate_field` allocates
+from this caller-configured shape. It
+validates existing storage and preserves its data instead of resizing it.
+An optional `initial_value` fills newly allocated values only; later allocation
+requests never reset the variable.
+
+`lcm_set_field` checks the supplied shape and uses the same allocation/storage
+validation before copying values in place. It works with any `lcm_var_t` and
+preserves metadata, including coupling direction. Neither helper interprets
+dimension names or coupling direction to select allocation/reset behavior.
 
 For an additional variable outside the atmospheric container, define its
-expected shape during setup, then use the same setter:
+expected shape during setup, then allocate for internal calculations or copy
+an independently supplied array:
 
 ```fortran
 surface%expected_shape = [nx,ny,1]
+call lcm_allocate_field(surface, initial_value=0.0_real64)
+! Alternatively, the setter allocates on its first copy:
 call lcm_set_field(surface, host_surface)
 ```
 
