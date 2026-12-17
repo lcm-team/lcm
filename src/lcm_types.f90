@@ -8,7 +8,8 @@ module lcm_types
    public :: lcm_grid_t
    public :: lcm_config_t
    public :: lcm_var_t
-   public :: lcm_host_fields_t
+   public :: lcm_fields_t
+   public :: lcm_coupling_none, lcm_coupling_in, lcm_coupling_out, lcm_coupling_inout
    public :: lcm_particle_t
    public :: liquid_no_in
    public :: liquid_with_in
@@ -176,48 +177,120 @@ module lcm_types
       character(len=8) :: icebreak_param = 'Phillips'
    end type lcm_config_t
 
-   !> Owned values with their physical output description.
+   ! Coupling direction describes host exchange, independently of file output.
+   integer, parameter :: lcm_coupling_none = 0
+   integer, parameter :: lcm_coupling_in = 1
+   integer, parameter :: lcm_coupling_out = 2
+   integer, parameter :: lcm_coupling_inout = 3
+
+   !> Owned values with their physical description and host-exchange direction.
    type :: lcm_var_t
       real(real64), allocatable :: values(:,:,:)
       character(len=64) :: var_name = ''
       character(len=120) :: long_name = ''
       character(len=32) :: units = ''
       character(len=8) :: dimensions(3) = ''
+      integer :: coupling_way = lcm_coupling_none
       ! An unconfigured shape cannot match any actual array shape.
       integer :: expected_shape(3) = -1
    end type lcm_var_t
 
-   !> Atmospheric inputs. Metadata is initialized once, independently of values.
+   !> One named owner for atmospheric inputs, working state, history and diagnostics.
    !! Empty dimension names identify unused singleton storage axes.
-   type :: lcm_host_fields_t
+   !! Coupling direction neither selects file output nor controls diagnostic resets.
+   type :: lcm_fields_t
+      ! Host input snapshots.
       type(lcm_var_t) :: u = lcm_var_t( &
-         var_name="u", long_name="Air velocity in x direction", units="m s-1", &
-         dimensions=[character(len=8) :: "x_face", "y", "z"])
+         var_name="u", &
+         long_name="Air velocity in x direction", units="m s-1", &
+         dimensions=[character(len=8) :: "x_face", "y", "z"], coupling_way=lcm_coupling_in)
       type(lcm_var_t) :: v = lcm_var_t( &
-         var_name="v", long_name="Air velocity in y direction", units="m s-1", &
-         dimensions=[character(len=8) :: "x", "y_face", "z"])
+         var_name="v", &
+         long_name="Air velocity in y direction", units="m s-1", &
+         dimensions=[character(len=8) :: "x", "y_face", "z"], coupling_way=lcm_coupling_in)
       type(lcm_var_t) :: w = lcm_var_t( &
-         var_name="w", long_name="Air velocity in z direction", units="m s-1", &
-         dimensions=[character(len=8) :: "x", "y", "z_face"])
-      type(lcm_var_t) :: static_energy = lcm_var_t( &
-         var_name="static_energy", long_name="Dry static energy in temperature units", units="K", &
-         dimensions=[character(len=8) :: "x", "y", "z"])
-      type(lcm_var_t) :: qv = lcm_var_t( &
-         var_name="qv", long_name="Water vapor mixing ratio per unit dry-air mass", units="kg kg-1", &
-         dimensions=[character(len=8) :: "x", "y", "z"])
-      type(lcm_var_t) :: cloud_liquid = lcm_var_t( &
-         var_name="cloud_liquid", long_name="Cloud liquid water", units="kg kg-1", &
-         dimensions=[character(len=8) :: "x", "y", "z"])
+         var_name="w", &
+         long_name="Air velocity in z direction", units="m s-1", &
+         dimensions=[character(len=8) :: "x", "y", "z_face"], coupling_way=lcm_coupling_in)
+      type(lcm_var_t) :: static_energy_host = lcm_var_t( &
+         var_name="static_energy_host", &
+         long_name="Host dry static energy in temperature units", units="K", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_in)
+      type(lcm_var_t) :: qv_host = lcm_var_t( &
+         var_name="qv_host", &
+         long_name="Host water vapor mixing ratio per unit dry-air mass", units="kg kg-1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_in)
       type(lcm_var_t) :: pressure = lcm_var_t( &
-         var_name="pressure", long_name="Air pressure", units="Pa", &
-         dimensions=[character(len=8) :: "", "", "z"])
+         var_name="pressure", &
+         long_name="Air pressure", units="Pa", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_in)
       type(lcm_var_t) :: density = lcm_var_t( &
-         var_name="density", long_name="Air density", units="kg m-3", &
-         dimensions=[character(len=8) :: "", "", "z"])
+         var_name="density", &
+         long_name="Air density", units="kg m-3", &
+         dimensions=[character(len=8) :: "", "", "z"], coupling_way=lcm_coupling_in)
       type(lcm_var_t) :: dry_air_density = lcm_var_t( &
-         var_name="dry_air_density", long_name="Dry-air density", units="kg m-3", &
-         dimensions=[character(len=8) :: "x", "y", "z"])
-   end type lcm_host_fields_t
+         var_name="dry_air_density", &
+         long_name="Dry-air density", units="kg m-3", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_in)
+      ! Current shared working state.
+      type(lcm_var_t) :: tabs_LCM = lcm_var_t( &
+         var_name="temperature", &
+         long_name="Grid cell air temperature", units="K", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_out)
+      type(lcm_var_t) :: qv_LCM = lcm_var_t( &
+         var_name="qv", &
+         long_name="Water vapor mixing ratio per unit dry-air mass", units="kg kg-1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_out)
+      type(lcm_var_t) :: absolute_supersaturation = lcm_var_t( &
+         var_name="absolute_supersaturation", &
+         long_name="Water vapor mixing ratio excess over liquid saturation", units="kg kg-1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: relative_supersaturation = lcm_var_t( &
+         var_name="relative_supersaturation", &
+         long_name="Relative supersaturation over liquid water", units="1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: last_temperature = lcm_var_t( &
+         var_name="last_temperature", &
+         long_name="Temperature at the last microphysics update", units="K", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      ! Advected previous state supplied by the host.
+      type(lcm_var_t) :: transported_temperature = lcm_var_t( &
+         var_name="transported_temperature", &
+         long_name="Host-transported previous absolute temperature", units="K", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_in)
+      type(lcm_var_t) :: transported_pressure = lcm_var_t( &
+         var_name="transported_pressure", &
+         long_name="Host-transported previous air pressure", units="Pa", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_in)
+      type(lcm_var_t) :: transported_qv = lcm_var_t( &
+         var_name="transported_qv", &
+         long_name="Host-transported previous vapor mixing ratio per unit dry-air mass", units="kg kg-1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_in)
+      ! Particle diagnostics, populated only when calculated.
+      type(lcm_var_t) :: ql = lcm_var_t( &
+         var_name="ql", long_name="Grid cell liquid water content per unit air mass", units="kg kg-1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: qi = lcm_var_t( &
+         var_name="qi", long_name="Grid cell ice water content per unit air mass", units="kg kg-1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      ! Raw diagnostics; normalization belongs to the output layer.
+      type(lcm_var_t) :: condensation_mass = lcm_var_t( &
+         var_name="condensation_mass", &
+         long_name="Raw represented water mass condensed during the diagnostic step", units="kg", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: evaporation_mass = lcm_var_t( &
+         var_name="evaporation_mass", &
+         long_name="Raw signed represented water-mass change from evaporation", units="kg", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: activation_weight = lcm_var_t( &
+         var_name="activation_weight", &
+         long_name="Raw represented number of activated droplets during the diagnostic step", units="1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: deactivation_weight = lcm_var_t( &
+         var_name="deactivation_weight", &
+         long_name="Raw represented number of deactivated droplets during the diagnostic step", units="1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+   end type lcm_fields_t
 
    type :: lcm_particle_t
       ! SAM-LCM ivar(iA), ivar(iID), and ivar(iTYPE).

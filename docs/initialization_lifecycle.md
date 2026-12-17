@@ -8,15 +8,17 @@ The simplest host call order is:
 ```fortran
 call lcm_set_config(...)
 call lcm_set_grid(...)
-call lcm_set_field(host_fields%static_energy, static_energy)
+call lcm_set_field(fields%static_energy_host, static_energy)
 ! Supply each remaining input through its own lcm_set_field call.
 call lcm_set_thermodynamic_history(previous_temperature, previous_pressure, previous_qv)
 call lcm_initialize()
 ! Before every advance, copy the current host fields again.
-call lcm_set_field(host_fields%static_energy, static_energy)
+call lcm_set_field(fields%static_energy_host, static_energy)
 ! Supply each remaining input through its own lcm_set_field call.
 call lcm_set_thermodynamic_history(advected_temperature, advected_pressure, advected_qv)
 call lcm_advance(dt)
+call lcm_couple_to_host(updated_static_energy, updated_qv)
+! The host adapter applies these returned values.
 ```
 
 Hosts that have an early microphysics setup phase before atmospheric fields are
@@ -29,15 +31,17 @@ call lcm_set_grid(...)
 call lcm_configure_runtime()
 
 ! later, after the host has computed/provided atmospheric fields
-call lcm_set_field(host_fields%static_energy, static_energy)
+call lcm_set_field(fields%static_energy_host, static_energy)
 ! Supply each remaining input through its own lcm_set_field call.
 call lcm_set_thermodynamic_history(previous_temperature, previous_pressure, previous_qv)
 call lcm_initialize()
 ! Before every advance, copy the current host fields again.
-call lcm_set_field(host_fields%static_energy, static_energy)
+call lcm_set_field(fields%static_energy_host, static_energy)
 ! Supply each remaining input through its own lcm_set_field call.
 call lcm_set_thermodynamic_history(advected_temperature, advected_pressure, advected_qv)
 call lcm_advance(dt)
+call lcm_couple_to_host(updated_static_energy, updated_qv)
+! The host adapter applies these returned values.
 ```
 
 The `lcm_set_field(variable, values)` call copies one field at a time; LCM does not retain
@@ -56,57 +60,71 @@ All atmospheric input arrays in LCM use rank-3 storage. Volume fields use
 `(nx,ny,nz)`, with the extra face retained on each staggered velocity axis.
 Vertical profiles (`pressure`, `density`) use `(1,1,nz)`: the third index is
 height and the first two indices are singleton storage dimensions. LCM reads
-these as `host_fields%pressure%values(1,1,k)` and `host_fields%density%values(1,1,k)`.
+these as `fields%pressure%values(1,1,k)` and `fields%density%values(1,1,k)`.
 The public setter accepts only 3D arrays. The host explicitly reshapes any
 1D profile before supplying it:
 
 ```fortran
 ! Host pressure has shape (nz).
-call lcm_set_field(host_fields%pressure, reshape(pressure, [1,1,nz]))
+call lcm_set_field(fields%pressure, reshape(pressure, [1,1,nz]))
 ```
 
-A zero-sized storage dimension would contain no values and is rejected.
+A zero-sized storage dimension would contain no values; unused storage axes
+use a singleton extent of one.
 Output dimensions must describe the physical field, rather than its storage
 rank: pressure and density remain vertical profiles, with only `z` (and `time`
 when recorded over time). A writer should use `variable%values(1,1,:)` for that profile;
 it must not interpret the singleton storage axes as horizontal coordinates.
 The `lcm_var_t` structure stores `values`, `var_name`, `long_name`, `units`,
-`dimensions` and `expected_shape`. `lcm_host_fields_t` groups these variables. For example:
+`dimensions`, `expected_shape` and `coupling_way`. `lcm_fields_t` groups inputs,
+working fields, transported history and diagnostics in one `fields` instance.
+For example:
 
 ```fortran
-host_fields%static_energy%values
-host_fields%static_energy%units
-host_fields%pressure%values(1,1,:)
-host_fields%pressure%dimensions ! ["", "", "z"] (padded character strings)
+fields%static_energy_host%values
+fields%static_energy_host%units
+fields%pressure%values(1,1,:)
+fields%pressure%dimensions ! ["", "", "z"] (padded character strings)
 ```
 
 Descriptive metadata is initialized with the container; grid setup supplies the
 expected sizes. `lcm_set_field` copies only the values.
-Hosts import `host_fields` and `lcm_set_field` from `lcm_host_interface` and pass
-members directly, for example `call lcm_set_field(host_fields%u, host_u)`.
+Hosts import `fields` and `lcm_set_field` from `lcm_host_interface` and pass
+members directly, for example `call lcm_set_field(fields%u, host_u)`.
 There is no field-name lookup or case selection. The container is writable so
 these members can be passed as destinations; hosts should use the setter to
 preserve shape checks and keep metadata unchanged. Values are independently
 allocated copies, not aliases of host memory.
 
-`lcm_set_grid` configures each atmospheric variable's `expected_shape` once,
+`lcm_set_grid` configures each variable's `expected_shape` once,
 including face staggering and `(1,1,nz)` profiles. It does not allocate values,
-so optional inputs remain absent until supplied. Each setter call only checks
-the input shape against `expected_shape`, and allocates on its first copy.
-Unconfigured sizes default to `-1`, so the same comparison rejects them too.
-Later updates cannot resize the array. The setter does not interpret dimension names; they are descriptive output metadata.
+so optional inputs remain absent until supplied. `lcm_allocate_field` allocates
+from this caller-configured shape. It
+validates existing storage and preserves its data instead of resizing it.
+An optional `initial_value` fills newly allocated values only; later allocation
+requests never reset the variable.
+
+`lcm_set_field` checks the supplied shape and uses the same allocation/storage
+validation before copying values in place. It works with any `lcm_var_t` and
+preserves metadata, including coupling direction. Neither helper interprets
+dimension names or coupling direction to select allocation/reset behavior.
 
 For an additional variable outside the atmospheric container, define its
-expected shape during setup, then use the same setter:
+expected shape during setup, then allocate for internal calculations or copy
+an independently supplied array:
 
 ```fortran
 surface%expected_shape = [nx,ny,1]
+call lcm_allocate_field(surface, initial_value=0.0_real64)
+! Alternatively, the setter allocates on its first copy:
 call lcm_set_field(surface, host_surface)
 ```
 
-Do not change `expected_shape` during field updates or reallocate `values`
-directly; the setter manages its storage.
-An unallocated `values` array means the input has not been supplied. There is no
+For host input updates, do not change `expected_shape` or reallocate `values`
+directly; the setter manages input storage. Working and diagnostic storage is
+allocated by the initialization lifecycle.
+An unallocated `values` array means the input has not been supplied or the
+working/diagnostic field has not been initialized. There is no
 separate datatype or readiness flag. Writers take dimension names from the
 nonempty entries of `dimensions` and lengths from the matching axes of `values`.
 Velocity face-coordinate names are `x_face`, `y_face` and `z_face`; volume fields
@@ -181,6 +199,29 @@ decision is boundary policy: SAM-LCM used `boundary_distance` when setting
 but the exact particle deletion/reflection behavior belongs to the particle
 boundary issue.
 
+## Shared field state
+
+See [the field-state contract](field_state.md) for field ownership, coupling
+metadata, lifecycle and the migration from `host_fields`. Host inputs and
+working values are distinct members: `fields%qv_host` / `fields%qv_LCM` and
+`fields%static_energy_host` / `fields%tabs_LCM`. Working absolute temperature
+is derived from dry static energy in K using `T = s - g*z/cp`.
+
+Initialization allocates working fields and the condensation diagnostic arrays.
+`lcm_couple_from_host` seeds the working fields after allocation and once at the
+start of each advance. Process calls retain updates in these arrays. Direct
+whole-grid growth callers explicitly call `lcm_couple_from_host` before their
+process sequence; individual cells must not refresh the whole domain. The
+existing liquid-growth solver is unchanged; the bulk vapor/latent-heating
+feedback and explicit return boundary are extracted from the collision branch.
+`lcm_couple_to_host` returns dry static energy in K and vapor in kg/kg without
+modifying input snapshots or advected history. The host adapter must apply them.
+
+Raw condensation/evaporation mass and activation/deactivation counts are stored
+as `lcm_var_t` members of `fields`. `lcm_reset_condensation_diagnostics` resets
+only these members. File-output selection and diagnostic resets do not follow
+from `coupling_way`; the separate lifecycle routines remain authoritative.
+
 ## What #42 Implements
 
 Issue #42 introduces the explicit lifecycle boundary:
@@ -209,4 +250,4 @@ The following pieces are intentionally left to focused follow-up work:
 - restart initialization and output/restart file design
 - diagnostics and feedback accumulator initialization
 - MPI particle exchange buffers and particle communication topology
-- replacement of legacy atmospheric working arrays with `lcm_host_fields`
+- replacement of legacy atmospheric working arrays with `lcm_fields`
