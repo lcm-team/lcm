@@ -20,7 +20,7 @@ program test_field_copy
    real(real64) :: temperature(2,2,2)
    real(real64) :: qv(2,2,2)
    real(real64) :: pressure(2), density(2), dry_density(2,2,2)
-   real(real64) :: static_energy(2,2,2), liquid(2,2,2)
+   real(real64) :: static_energy(2,2,2)
    real(real64) :: strided_temperature(4,2,2)
    real(real64), allocatable :: temporary_temperature(:,:,:)
 
@@ -55,6 +55,10 @@ program test_field_copy
    call assert_true(all(temperature_field%expected_shape == [2,2,2]), "configured volume size")
    call assert_true(all(fields%pressure%expected_shape == [1,1,2]), "configured profile size")
    call assert_true(all(fields%qv_LCM%expected_shape == [2,2,2]), "configured working-field size")
+   call assert_true(all(fields%ql%expected_shape == [2,2,2]) .and. all(fields%qi%expected_shape == [2,2,2]), &
+                    "particle water diagnostics use the cell grid")
+   call assert_true(fields%ql%coupling_way == lcm_coupling_none .and. fields%qi%coupling_way == lcm_coupling_none, &
+                    "particle water diagnostics require no host exchange")
    call assert_true(all(fields%condensation_mass%expected_shape == [2,2,2]), "configured diagnostic size")
    call assert_true(.not. allocated(fields%dry_air_density%values), "setup leaves optional input absent")
 
@@ -88,14 +92,12 @@ program test_field_copy
    density = [1.2_real64, 1.1_real64]
    dry_density = 1.0_real64
    static_energy = 300.0_real64
-   liquid = 0.001_real64
    call lcm_set_field(fields%pressure, reshape(pressure, [1,1,size(pressure)]))
    call lcm_set_field(fields%density, reshape(density, [1,1,size(density)]))
    call assert_true(all(shape(fields%pressure%values) == [1,1,2]), "pressure profile storage")
    call assert_true(all(shape(fields%density%values) == [1,1,2]), "density profile storage")
    call lcm_set_field(fields%dry_air_density, dry_density)
    call lcm_set_field(fields%static_energy_host, static_energy)
-   call lcm_set_field(fields%cloud_liquid, liquid)
 
    ! Changes to host memory are invisible until another explicit copy.
    u_face = -1.0_real64
@@ -107,19 +109,19 @@ program test_field_copy
    density = 0.0_real64
    dry_density = 0.0_real64
    static_energy = 0.0_real64
-   liquid = 0.0_real64
    call assert_true(all(fields%u%values == 1.0_real64), "u independent of host")
    call assert_true(all(fields%v%values == 2.0_real64), "v independent of host")
    call assert_true(all(fields%w%values == 3.0_real64), "w independent of host")
    call assert_true(all(temperature_field%values == 280.0_real64), "temperature independent of host")
    call assert_true(all(fields%qv_host%values == 0.008_real64), "qv independent of host")
    call assert_true(.not. allocated(fields%qv_LCM%values), "copying input does not allocate working vapor")
+   call assert_true(.not. allocated(fields%ql%values) .and. .not. allocated(fields%qi%values), &
+                    "supplying host inputs leaves particle water diagnostics absent")
    call assert_true(.not. allocated(fields%condensation_mass%values), "copying input does not allocate diagnostics")
    call assert_true(all(fields%pressure%values(1,1,:) == [100000.0_real64, 98000.0_real64]), "pressure independent of host")
    call assert_true(all(fields%density%values(1,1,:) == [1.2_real64, 1.1_real64]), "density independent of host")
    call assert_true(all(fields%dry_air_density%values == 1.0_real64), "dry density independent of host")
    call assert_true(all(fields%static_energy_host%values == 300.0_real64), "static energy independent of host")
-   call assert_true(all(fields%cloud_liquid%values == 0.001_real64), "liquid independent of host")
 
    call lcm_set_field(fields%u, u_face)
    call lcm_set_field(fields%v, v_face)

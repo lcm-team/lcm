@@ -63,11 +63,12 @@ Initialization and reset routines remain responsible for their own lifecycles.
 
 | Members | Meaning and lifecycle |
 | --- | --- |
-| `u`, `v`, `w`, `pressure`, `density`, `dry_air_density`, `cloud_liquid` | Host input snapshots with the existing units and staggering. |
+| `u`, `v`, `w`, `pressure`, `density`, `dry_air_density` | Host input snapshots with the existing units and staggering. |
 | `qv_host`, `static_energy_host` | Current host vapor and dry static energy inputs. |
 | `qv_LCM`, `tabs_LCM` | Shared working vapor and absolute temperature, initialized from the inputs and updated by microphysics. |
 | `absolute_supersaturation`, `relative_supersaturation`, `last_temperature` | Working thermodynamic diagnostics/history updated with the microphysics state. |
 | `transported_temperature`, `transported_pressure`, `transported_qv` | Separately supplied, advected previous state for non-LEM growth. |
+| `ql`, `qi` | Particle liquid and ice water per unit air mass (kg/kg). Only metadata and shapes are defined. Values remain unallocated until calculated. |
 | `condensation_mass`, `evaporation_mass`, `activation_weight`, `deactivation_weight` | Raw diagnostic increments with a separate reset lifecycle. |
 
 The host energy input is dry static energy in temperature units (K), not

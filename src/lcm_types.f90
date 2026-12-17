@@ -220,10 +220,6 @@ module lcm_types
          var_name="qv_host", &
          long_name="Host water vapor mixing ratio per unit dry-air mass", units="kg kg-1", &
          dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_in)
-      type(lcm_var_t) :: cloud_liquid = lcm_var_t( &
-         var_name="cloud_liquid", &
-         long_name="Host cloud liquid water", units="kg kg-1", &
-         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_in)
       type(lcm_var_t) :: pressure = lcm_var_t( &
          var_name="pressure", &
          long_name="Air pressure", units="Pa", &
@@ -270,6 +266,13 @@ module lcm_types
          var_name="transported_qv", &
          long_name="Host-transported previous vapor mixing ratio per unit dry-air mass", units="kg kg-1", &
          dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_in)
+      ! Particle diagnostics, populated only when calculated.
+      type(lcm_var_t) :: ql = lcm_var_t( &
+         var_name="ql", long_name="Grid cell liquid water content per unit air mass", units="kg kg-1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
+      type(lcm_var_t) :: qi = lcm_var_t( &
+         var_name="qi", long_name="Grid cell ice water content per unit air mass", units="kg kg-1", &
+         dimensions=[character(len=8) :: "x", "y", "z"], coupling_way=lcm_coupling_none)
       ! Raw diagnostics; normalization belongs to the output layer.
       type(lcm_var_t) :: condensation_mass = lcm_var_t( &
          var_name="condensation_mass", &
