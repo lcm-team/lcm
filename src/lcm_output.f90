@@ -13,7 +13,7 @@ module lcm_output
    use lcm_types,          only: lcm_output_t, lcm_grid_t, lcm_var_t, lcm_list_fields_t
    use lcm_config_state,   only: config_state
    use lcm_grid_state,     only: grid_state
-   use lcm_host_fields,    only: list_host_fields, list_diag_fields
+   use lcm_fields,         only: list_fields
    use lcm_parallel_state, only: parallel_state, lcm_parallel_t
    use lcm_microphysics_state, only: lcm_calc_diag_field
 
@@ -65,21 +65,12 @@ contains
          if (len(trim(varname_out)) > 0) then
             found_var = .false.
 
-            do n = 1, size(list_host_fields)
-               if (trim(list_host_fields(n)%p%var_name) == trim(varname_out)) then
+            do n = 1, size(list_fields)
+               if (trim(list_fields(n)%p%var_name) == trim(varname_out)) then
                   found_var = .true.
                   num_out_fields = num_out_fields + 1
-                  list_out_fields(num_out_fields)%p => list_host_fields(n)%p
-               endif
-            enddo
-
-            do n = 1, size(list_diag_fields)
-               if (trim(list_diag_fields(n)%p%var_name) == trim(varname_out)) then
-                  found_var = .true.
-                  num_out_fields = num_out_fields + 1
-                  num_calc_fields = num_calc_fields + 1
-                  list_out_fields(num_out_fields)%p => list_diag_fields(n)%p
-                  list_calc_fields(num_calc_fields)%p => list_diag_fields(n)%p
+                  list_out_fields(num_out_fields)%p => list_fields(n)%p
+                  list_calc_fields(num_calc_fields)%p => list_fields(n)%p
                endif
             enddo
 

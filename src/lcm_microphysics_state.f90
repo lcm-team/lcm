@@ -105,4 +105,9 @@ contains
       fields%deactivation_weight%values(i,j,k) = fields%deactivation_weight%values(i,j,k) + deactivation
    end subroutine lcm_add_condensation_diagnostics
 
+   subroutine lcm_calc_diag_field(variable, localgrid)
+      type(lcm_var_t), intent(inout)   :: variable
+      type(lcm_grid_t), intent(in)     :: localgrid
+   end subroutine lcm_calc_diag_field
+
 end module lcm_microphysics_state
