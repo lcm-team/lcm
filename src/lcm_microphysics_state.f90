@@ -9,6 +9,7 @@ module lcm_microphysics_state
    use lcm_fields, only: fields, lcm_set_field, lcm_allocate_field
    use lcm_config_state, only: config_state
    use lcm_grid_state, only: grid_state
+   use lcm_types, only: lcm_var_t, lcm_grid_t
 
    implicit none
    private
