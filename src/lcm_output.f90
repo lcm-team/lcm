@@ -1,13 +1,15 @@
 !> Contains netCDF4-output routines
 !>
 module lcm_output
-   use iso_fortran_env, only: real32, real64, int64
-   use mpi_f08, only: MPI_Wtime, MPI_Gather, MPI_Cart_coords, MPI_Barrier,          &
-                      MPI_SUCCESS, MPI_REAL, MPI_INFO_NULL
-   use netcdf, only: nf90_strerror, nf90_inq_varid, nf90_var_par_access,            &
-                     nf90_create, nf90_open, nf90_close, nf90_def_dim,              &
-                     nf90_put_att, nf90_def_var, nf90_def_var_fill, nf90_put_var,   &
-                     NF90_NOERR, NF90_NETCDF4, NF90_WRITE, NF90_COLLECTIVE,         &
+   use iso_fortran_env, only: real32, real64, int64, output_unit
+   use mpi_f08, only: MPI_Wtime, MPI_Gather, MPI_Cart_coords, MPI_Barrier, MPI_Request,&
+                      MPI_Isend, MPI_Irecv, MPI_Wait, MPI_Waitall, MPI_Cart_rank,      &
+                      MPI_SUCCESS, MPI_REAL, MPI_INFO_NULL, MPI_REQUEST_NULL,          &
+                      MPI_STATUSES_IGNORE, MPI_STATUS_IGNORE
+   use netcdf, only: nf90_strerror, nf90_inq_varid, nf90_var_par_access,               &
+                     nf90_create, nf90_open, nf90_close, nf90_def_dim,                 &
+                     nf90_put_att, nf90_def_var, nf90_def_var_fill, nf90_put_var,      &
+                     NF90_NOERR, NF90_NETCDF4, NF90_WRITE, NF90_COLLECTIVE,            &
                      NF90_GLOBAL, NF90_FLOAT, NF90_NOFILL
 
    use lcm_types,          only: lcm_output_t, lcm_grid_t, lcm_var_t, lcm_list_fields_t
@@ -39,12 +41,13 @@ contains
 
       character(40) :: filename = ''
       character(30) :: varname_out = ''
-      logical :: found_var
-      integer :: ncid, dimid_x_c, dimid_x_e, dimid_y_c, dimid_y_e, dimid_z_fl, dimid_z_hl
-      integer :: m, n, k, rank_i, len_node_x, len_global_x, len_global_y, len_global_z
-      integer :: num_out_fields, num_calc_fields, nhours, nminutes, nseconds, ierr
+      logical :: found_var, found_x_edge, found_y_edge, found_half_level
+      integer :: ncid, dimid_x, dimid_y, dimid_z
+      integer :: dimid_x_center, dimid_x_edge, dimid_y_center, dimid_y_edge, dimid_z_fl, dimid_z_hl
+      integer :: m, n, p, k
+      integer :: rank_i, len_node_x, len_global_x, len_global_y, len_global_z
+      integer :: num_out_fields, num_calc_fields, num_coords, nhours, nminutes, nseconds, ierr
       integer(int64) :: elapsed_seconds
-      real(real32)   :: fill_value
       real(real64)   :: start_time, end_time
       type(lcm_list_fields_t) :: list_out_fields(99)
       type(lcm_list_fields_t) :: list_calc_fields(99)
@@ -56,6 +59,10 @@ contains
 
 
       !> search all output variables that are in namelist settings
+
+      found_x_edge = .false.
+      found_y_edge = .false.
+      found_half_level = .false.
 
       num_out_fields = 0
       num_calc_fields = 0
@@ -71,6 +78,16 @@ contains
                   num_out_fields = num_out_fields + 1
                   list_out_fields(num_out_fields)%p => list_fields(n)%p
                   list_calc_fields(num_calc_fields)%p => list_fields(n)%p
+
+                  if (trim(list_fields(n)%p%dimensions(1)) == 'x_edge') then
+                     found_x_edge = .true.
+                  endif
+                  if (trim(list_fields(n)%p%dimensions(2)) == 'y_edge') then
+                     found_y_edge = .true.
+                  endif
+                  if (trim(list_fields(n)%p%dimensions(3)) == 'half_level') then
+                     found_half_level = .true.
+                  endif
                endif
             enddo
 
@@ -87,7 +104,6 @@ contains
          enddo
       endif
 
-
       !> calculate diagnostic local fields
 
       do n = 1, num_calc_fields
@@ -96,18 +112,9 @@ contains
 
 
       !> do intranode MPI communication of subdomain data
-
-      !start_time = MPI_Wtime()
-
       do n = 1, num_out_fields
-         call comm_intranode_3d_field(parallel_state%intranode, grid_state%grid, list_out_fields(n)%p)
+         call comm_intranode_3d_field(parallel_state%intranode, list_out_fields(n)%p)
       enddo
-
-      !end_time = MPI_Wtime()
-      !if (parallel_state%intranode%rank == 0) then
-      !   print *, 'finished gathering intranode data in', end_time - start_time, 's'
-      !endif
-
 
       !> from here on only internode processes (=node heads) execute
       if (parallel_state%intranode%rank /= 0) return
@@ -127,13 +134,6 @@ contains
 
       print *, 'writing to netcdf4 file now to filename: ', trim(filename)
 
-      len_node_x   = parallel_state%intranode%dimensions(1) * grid_state%grid%nx_local
-      len_global_x = grid_state%grid%nx_global
-      len_global_y = grid_state%grid%ny_global
-      len_global_z = grid_state%grid%nz
-
-      fill_value = -999.0_real32
-
       !> root process creates the netCDF4 file and defines the dims, vars, attrs...
 
       if (parallel_state%internode%rank == 0) then
@@ -141,35 +141,58 @@ contains
 
          !> write dimensions
 
-         call nc_wrap(nf90_def_dim(ncid=ncid, name='nx_c', len=len_global_x,   dimid=dimid_x_c))
-         call nc_wrap(nf90_def_dim(ncid=ncid, name='nx_e', len=len_global_x+1, dimid=dimid_x_e))
-         call nc_wrap(nf90_def_dim(ncid=ncid, name='ny_c', len=len_global_y,   dimid=dimid_y_c))
-         call nc_wrap(nf90_def_dim(ncid=ncid, name='ny_e', len=len_global_y+1, dimid=dimid_y_e))
-         call nc_wrap(nf90_def_dim(ncid=ncid, name='nz_fl', len=len_global_z,   dimid=dimid_z_fl))
-         call nc_wrap(nf90_def_dim(ncid=ncid, name='nz_hl', len=len_global_z+1, dimid=dimid_z_hl))
+         call nc_wrap(nf90_def_dim(ncid=ncid, name='x_center', len=grid_state%grid%nx_global, dimid=dimid_x_center))
+         if (found_x_edge) then
+            call nc_wrap(nf90_def_dim(ncid=ncid, name='x_edge', len=grid_state%grid%nx_global + 1, dimid=dimid_x_edge))
+         endif
+
+         call nc_wrap(nf90_def_dim(ncid=ncid, name='y_center', len=grid_state%grid%ny_global, dimid=dimid_y_center))
+         if (found_y_edge) then
+            call nc_wrap(nf90_def_dim(ncid=ncid, name='y_edge', len=grid_state%grid%ny_global + 1, dimid=dimid_y_edge))
+         endif
+
+         call nc_wrap(nf90_def_dim(ncid=ncid, name='full_level', len=grid_state%grid%nz, dimid=dimid_z_fl))
+         if (found_half_level) then
+            call nc_wrap(nf90_def_dim(ncid=ncid, name='half_level', len=grid_state%grid%nz + 1, dimid=dimid_z_hl))
+         endif
 
 
          !> write global attributes
 
          call nc_def_global_attr(ncid, 'title', 'Output file of 3d fields created from LCM')
          call nc_def_global_attr(ncid, 'source', 'DALES-LCM')
-         call nc_def_global_attr(ncid, 'institution',                   &
-           'Institut für Meteorologie | Freie Universität Berlin')
+         call nc_def_global_attr(ncid, 'institution', 'Institut für Meteorologie | Freie Universität Berlin')
          call nc_def_global_attr(ncid, 'lcm_step', content_int=current_lcm_step)
          call nc_def_global_attr(ncid, 'elapsed_time_sec', content_real64=time_elapsed)
          call nc_def_global_attr(ncid, 'last_time_step_sec', content_real64=time_step)
-         call nc_def_global_attr(ncid, 'Conventions', 'CF-1.13')
+         !call nc_def_global_attr(ncid, 'Conventions', 'CF-1.13')
 
 
          !> create variables and their attributes
 
          do n = 1, num_out_fields
+            if (trim(list_out_fields(n)%p%dimensions(1)) == 'x_center') then
+               dimid_x = dimid_x_center
+            elseif (trim(list_out_fields(n)%p%dimensions(1)) == 'x_edge') then
+               dimid_x = dimid_x_edge
+            endif
+            if (trim(list_out_fields(n)%p%dimensions(2)) == 'y_center') then
+               dimid_y = dimid_y_center
+            elseif (trim(list_out_fields(n)%p%dimensions(2)) == 'y_edge') then
+               dimid_y = dimid_y_edge
+            endif
+            if (trim(list_out_fields(n)%p%dimensions(3)) == 'full_level') then
+               dimid_z = dimid_z_fl
+            elseif (trim(list_out_fields(n)%p%dimensions(3)) == 'half_level') then
+               dimid_z = dimid_z_hl
+            endif
+
             call nc_def_var(ncid=ncid,                                  &
                             xtype=NF90_FLOAT,                           &
                             ndims=3,                                    &
-                            dimids=[dimid_x_c, dimid_y_c, dimid_z_fl],  &
-                            var_name=list_out_fields(n)%p%var_name,       &
-                            long_name=list_out_fields(n)%p%long_name,     &
+                            dimids=[dimid_x, dimid_y, dimid_z],         &
+                            var_name=list_out_fields(n)%p%var_name,     &
+                            long_name=list_out_fields(n)%p%long_name,   &
                             units=list_out_fields(n)%p%units)
          enddo
 
@@ -193,11 +216,13 @@ contains
                              info=MPI_INFO_NULL%MPI_Val))
 
       do n = 1, num_out_fields
-         call nc_write_var3d(ncid, list_out_fields(n)%p,                     &
-                             parallel_state%internode%rank, len_node_x,    &
-                             len_global_x, len_global_y, len_global_z)
-         if (allocated(list_out_fields(n)%p%values_nodewise_agg)) &
+         call nc_write_var3d(ncid, list_out_fields(n)%p, grid_state%grid,        &
+                             parallel_state%intranode, parallel_state%internode)
+
+         if (allocated(list_out_fields(n)%p%values_nodewise_agg)) then
+            print *, 'values_nodewise_agg still allocated!'
             deallocate(list_out_fields(n)%p%values_nodewise_agg)
+         endif
       enddo
 
       call nc_wrap(nf90_close(ncid))
@@ -266,25 +291,49 @@ contains
 
    !> wrapper routine for writing 3d values to a netcdf variable
    !> optionally prints out minimal level-wise stats
-   subroutine nc_write_var3d(ncid, variable, position_node_x, len_node_x,                &
-                             len_global_x, len_global_y, len_global_z, lprint_level_stats)
-      integer, intent(in)            :: ncid
-      type(lcm_var_t), intent(inout) :: variable
-      integer, intent(in)            :: position_node_x, len_node_x
-      integer, intent(in)            :: len_global_x, len_global_y, len_global_z
-      logical, intent(in), optional  :: lprint_level_stats
-      integer                        :: k, varid
+   subroutine nc_write_var3d(ncid, variable, grid, intranode, internode, lprint_level_stats)
+      integer, intent(in)              :: ncid
+      type(lcm_var_t), intent(inout)   :: variable
+      type(lcm_grid_t), intent(in)     :: grid
+      type(lcm_parallel_t), intent(in) :: intranode, internode
+      logical, intent(in), optional    :: lprint_level_stats
+      integer                   :: k, varid, lim_x, len_global_y, len_global_z, len_node_x, end_x
 
-      call nc_wrap(nf90_inq_varid(ncid, variable%var_name, varid))
+      len_node_x = intranode%dimensions(1) * grid%nx_local
+
+      if (trim(variable%dimensions(1)) == 'x_center') then
+         end_x = len_node_x
+         lim_x = ubound(variable%values_nodewise_agg,1)
+      elseif (trim(variable%dimensions(1)) == 'x_edge') then
+         if (internode%rank == internode%size-1) then
+            end_x = len_node_x + 1
+            lim_x = ubound(variable%values_nodewise_agg,1)
+         else
+            end_x = len_node_x
+            lim_x = ubound(variable%values_nodewise_agg,1) - 1
+         endif
+      endif
+      if (trim(variable%dimensions(2)) == 'y_center') then
+         len_global_y = grid%ny_global
+      elseif (trim(variable%dimensions(2)) == 'y_edge') then
+         len_global_y = grid%ny_global + 1
+      endif
+      if (trim(variable%dimensions(3)) == 'full_level') then
+         len_global_z = grid%nz
+      elseif (trim(variable%dimensions(3)) == 'half_level') then
+         len_global_z = grid%nz + 1
+      endif
+
+      call nc_wrap(nf90_inq_varid(ncid, trim(variable%var_name), varid))
       call nc_wrap(nf90_var_par_access(ncid, varid, NF90_COLLECTIVE))
 
       call nc_wrap(nf90_put_var(ncid=ncid, varid=varid,                                         &
                                 !> dimensions have to be flipped (Fortran <--> C order):
-                                values=reshape(variable%values_nodewise_agg,                    &
-                                               shape=[len_global_z, len_global_y, len_node_x],  &
+                                values=reshape(variable%values_nodewise_agg(:lim_x, :, :),      &
+                                               shape=[len_global_z, len_global_y, end_x],  &
                                                order=[3, 2, 1]),                                &
-                                start=[1, 1, position_node_x*len_node_x+1],                     &
-                                count=[len_global_z, len_global_y, len_node_x]))
+                                start=[1, 1, internode%rank*len_node_x+1],                      &
+                                count=[len_global_z, len_global_y, end_x]))
 
       if (present(lprint_level_stats)) then
          if (lprint_level_stats) then
@@ -315,28 +364,48 @@ contains
    !> This routine communicates the data from all subdomains inside a node to the node head.
    !> Works with MPI_Gather() with a 1d buffer and a following unpacking algorithm.
    !> Optimized for low memory usage
-   subroutine comm_intranode_3d_field(intranode, localgrid, variable)
+   subroutine comm_intranode_3d_field(intranode, variable)
       type(lcm_parallel_t), intent(in) :: intranode
-      type(lcm_grid_t), intent(in)     :: localgrid
       type(lcm_var_t), intent(inout)   :: variable
-      real(real32), allocatable  :: node_buffer1d(:)
-      real(real32), allocatable  :: dummy_recv(:)
-      integer      :: n_local, ierr, rank_i, start_x, end_x, start_y, end_y, offset_flat
-      integer      :: coords_i(2)
+      type(MPI_Request)              :: request_send
+      type(MPI_Request), allocatable :: request_recv(:)
+      real(real32), allocatable  :: node_buffer1d(:), dummy_recv(:), send_buffer(:,:), recv_buffer(:,:,:)
+      integer :: n3d_local, ierr, rank_i, edge_x, start_x, end_x, edge_y, start_y, end_y, offset_flat
+      integer :: i, edge_comm_size, rank_shift, coords_i(2), send_rank, nz, lim_x, lim_y, add_x, add_y
 
-      n_local = size(variable%values)
+      if (trim(variable%dimensions(1)) == 'x_center') then
+         lim_x = ubound(variable%values,1)
+         add_x = 0
+      elseif (trim(variable%dimensions(1)) == 'x_edge') then
+         lim_x = ubound(variable%values,1)-1
+         add_x = 1
+      endif
+      if (trim(variable%dimensions(2)) == 'y_center') then
+         lim_y = ubound(variable%values,2)
+         add_y = 0
+      elseif (trim(variable%dimensions(2)) == 'y_edge') then
+         lim_y = ubound(variable%values,2)-1
+         add_y = 1
+      endif
+
+      n3d_local = size(variable%values(:lim_x,:lim_y,:))
+      nz = ubound(variable%values,3)
+
+      !>----------------------------------------------------------------------------------------------------------------
+      !> communicate and unpack the regular intranode 3d data (same shape for centered and staggered variables)
 
       if (intranode%rank == 0) then
-         allocate(node_buffer1d(n_local*intranode%size))
+         allocate(node_buffer1d(n3d_local*intranode%size))
          if (.not. allocated(variable%values_nodewise_agg)) then
-            allocate(variable%values_nodewise_agg(                   &
-                        intranode%dimensions(1)*localgrid%nx_local,  &
-                        intranode%dimensions(2)*localgrid%ny_local,  &
-                        localgrid%nz))
+            allocate(variable%values_nodewise_agg(                &
+                        intranode%dimensions(1)*lim_x + add_x,    &
+                        intranode%dimensions(2)*lim_y + add_y,    &
+                        nz))
          endif
+         variable%values_nodewise_agg(:,:,:) = -999.0_real32
 
-         call MPI_Gather(real(variable%values, kind=real32), n_local, MPI_REAL,  &
-                         node_buffer1d, n_local, MPI_REAL,                       &
+         call MPI_Gather(real(variable%values(:lim_x,:lim_y,:), kind=real32), n3d_local, MPI_REAL,  &
+                         node_buffer1d, n3d_local, MPI_REAL,                                        &
                          0, intranode%communicator, ierr)
          if (ierr /= MPI_SUCCESS) then
             error stop 'LCM failed to gather the intranode field3d on intranode rank 0'
@@ -350,28 +419,168 @@ contains
                           'coordinates on intranode rank 0'
             endif
 
-            start_x = coords_i(1) * localgrid%nx_local + 1
-            end_x = (coords_i(1) + 1) * localgrid%nx_local
+            start_x = coords_i(1) * lim_x + 1
+            end_x = (coords_i(1) + 1) * lim_x
 
-            start_y = coords_i(2) * localgrid%ny_local + 1
-            end_y = (coords_i(2) + 1) * localgrid%ny_local
-            offset_flat = rank_i * n_local
+            start_y = coords_i(2) * lim_y + 1
+            end_y = (coords_i(2) + 1) * lim_y
+            offset_flat = rank_i * n3d_local
 
             variable%values_nodewise_agg(start_x:end_x, start_y:end_y, :) = reshape( &
-               node_buffer1d(offset_flat + 1 : offset_flat + n_local),               &
-               shape=[localgrid%nx_local, localgrid%ny_local, localgrid%nz],         &
-               order=[1, 2, 3] )
+               node_buffer1d(offset_flat + 1 : offset_flat + n3d_local),             &
+               shape=[lim_x, lim_y, nz], order=[1, 2, 3])
          enddo
+         deallocate(node_buffer1d)
 
       else
-         allocate(dummy_recv(n_local))
-         call MPI_Gather(real(variable%values, kind=real32), n_local, MPI_REAL,  &
-                         dummy_recv, n_local, MPI_REAL,                          &
+         allocate(dummy_recv(n3d_local))
+         call MPI_Gather(real(variable%values(:lim_x,:lim_y,:), kind=real32), n3d_local, MPI_REAL,  &
+                         dummy_recv, n3d_local, MPI_REAL,                                           &
                          0, intranode%communicator, ierr)
          if (ierr /= MPI_SUCCESS) then
             error stop 'LCM failed to gather the intranode field3d on intranode rank /= 0'
          endif
+         deallocate(dummy_recv)
       endif
+
+      !>----------------------------------------------------------------------------------------------------------------
+      !> additionally communicate and unpack the intranode last x-row if x-staggered
+
+      if (trim(variable%dimensions(1)) == 'x_edge') then
+         edge_x = ubound(variable%values_nodewise_agg, 1)
+
+         if (intranode%coordinates(1) == intranode%dimensions(1) - 1) then
+            if (intranode%rank == 0) then
+               variable%values_nodewise_agg(edge_x,:lim_y,:) = real(variable%values(lim_x+1,:,:), kind=real32)
+            else
+               allocate(send_buffer(lim_y, nz))
+               send_buffer(:,:) = real(variable%values(lim_x+1,:,:), kind=real32)
+               request_send = MPI_REQUEST_NULL
+               call MPI_Isend(send_buffer, lim_y*nz, MPI_REAL, dest=0, tag=1,                      &
+                              comm=intranode%communicator, request=request_send, ierror=ierr)
+               if (ierr /= MPI_SUCCESS) then
+                  error stop 'LCM failed in Isend'
+               endif
+               call MPI_Wait(request_send, MPI_STATUS_IGNORE, ierr)
+               if (ierr /= MPI_SUCCESS) then
+                  error stop 'LCM failed in Wait'
+               endif
+               deallocate(send_buffer)
+            endif
+         endif
+
+         if (intranode%rank == 0) then
+            if (intranode%coordinates(1) == intranode%dimensions(1) - 1) then
+               !> root rank is also participating in last data row of node
+               edge_comm_size = intranode%dimensions(2) - 1
+               rank_shift = 1
+               print *, 'x_edge: use shift 1 and edge_comm_size', edge_comm_size
+            else
+               edge_comm_size = intranode%dimensions(2)
+               rank_shift = 0
+               print *, 'x_edge: use shift 0 and edge_comm_size', edge_comm_size
+            endif
+            allocate(request_recv(edge_comm_size))
+            allocate(recv_buffer(lim_y, nz, edge_comm_size))
+
+            do i = 1, edge_comm_size
+               coords_i = [intranode%dimensions(1) - 1, i - 1 + rank_shift]
+               call MPI_Cart_rank(intranode%communicator, coords_i, send_rank, ierr)
+               if (ierr /= MPI_SUCCESS) then
+                  error stop 'LCM failed in Cart_rank'
+               endif
+
+               request_recv(i) = MPI_REQUEST_NULL
+               call MPI_Irecv(recv_buffer(:,:,i), lim_y*nz, MPI_REAL, source=send_rank, tag=1,     &
+                              comm=intranode%communicator, request=request_recv(i), ierror=ierr)
+               if (ierr /= MPI_SUCCESS) then
+                  error stop 'LCM failed in IRecv'
+               endif
+            enddo
+            call MPI_Waitall(edge_comm_size, request_recv, MPI_STATUSES_IGNORE, ierr)
+            if (ierr /= MPI_SUCCESS) then
+               error stop 'LCM failed in Waitall'
+            endif
+
+            do i = 1, edge_comm_size
+               coords_i = [intranode%dimensions(1) - 1, i - 1 + rank_shift]
+               start_y = coords_i(2) * lim_y + 1
+               end_y = (coords_i(2) + 1) * lim_y
+               variable%values_nodewise_agg(edge_x,start_y:end_y,:) = recv_buffer(:,:,i)
+            enddo
+            deallocate(request_recv, recv_buffer)
+         endif
+      endif
+
+      !>----------------------------------------------------------------------------------------------------------------
+      !> additionally communicate and unpack the intranode last y-row if y-staggered
+
+      if (trim(variable%dimensions(2)) == 'y_edge') then
+         edge_y = ubound(variable%values_nodewise_agg, 2)
+
+         if (intranode%coordinates(2) == intranode%dimensions(2) - 1) then
+            if (intranode%rank == 0) then
+               variable%values_nodewise_agg(:lim_x,edge_y,:) = real(variable%values(:,lim_y+1,:), kind=real32)
+            else
+               allocate(send_buffer(lim_x, nz))
+               send_buffer(:,:) = real(variable%values(:,lim_y+1,:), kind=real32)
+               request_send = MPI_REQUEST_NULL
+               call MPI_Isend(send_buffer, lim_x*nz, MPI_REAL, dest=0, tag=1,                      &
+                              comm=intranode%communicator, request=request_send, ierror=ierr)
+               if (ierr /= MPI_SUCCESS) then
+                  error stop 'LCM failed in Isend'
+               endif
+               call MPI_Wait(request_send, MPI_STATUS_IGNORE, ierr)
+               if (ierr /= MPI_SUCCESS) then
+                  error stop 'LCM failed in Wait'
+               endif
+               deallocate(send_buffer)
+            endif
+         endif
+
+         if (intranode%rank == 0) then
+            if (intranode%coordinates(2) == intranode%dimensions(2) - 1) then
+               !> root rank is also participating in last data row of node
+               edge_comm_size = intranode%dimensions(1) - 1
+               rank_shift = 1
+               print *, 'y_edge: use shift 1 and edge_comm_size', edge_comm_size
+            else
+               edge_comm_size = intranode%dimensions(1)
+               rank_shift = 0
+               print *, 'y_edge: use shift 0 and edge_comm_size', edge_comm_size
+            endif
+            allocate(request_recv(edge_comm_size))
+            allocate(recv_buffer(lim_x, nz, edge_comm_size))
+
+            do i = 1, edge_comm_size
+               coords_i = [i - 1 + rank_shift, intranode%dimensions(2) - 1]
+               call MPI_Cart_rank(intranode%communicator, coords_i, send_rank, ierr)
+               if (ierr /= MPI_SUCCESS) then
+                  error stop 'LCM failed in Cart_rank'
+               endif
+
+               request_recv(i) = MPI_REQUEST_NULL
+               call MPI_Irecv(recv_buffer(:,:,i), lim_x*nz, MPI_REAL, source=send_rank, tag=1,     &
+                              comm=intranode%communicator, request=request_recv(i), ierror=ierr)
+               if (ierr /= MPI_SUCCESS) then
+                  error stop 'LCM failed in IRecv'
+               endif
+            enddo
+            call MPI_Waitall(edge_comm_size, request_recv, MPI_STATUSES_IGNORE, ierr)
+            if (ierr /= MPI_SUCCESS) then
+               error stop 'LCM failed in Waitall'
+            endif
+
+            do i = 1, edge_comm_size
+               coords_i = [i - 1 + rank_shift, intranode%dimensions(2) - 1]
+               start_x = coords_i(1) * lim_x + 1
+               end_x = (coords_i(1) + 1) * lim_x
+               variable%values_nodewise_agg(start_x:end_x,edge_y,:) = recv_buffer(:,:,i)
+            enddo
+            deallocate(request_recv, recv_buffer)
+         endif
+      endif
+
    end subroutine comm_intranode_3d_field
 
 end module lcm_output

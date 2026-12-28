@@ -33,9 +33,9 @@ program test_field_copy
                     "volume physical dimensions")
    call assert_true(all(fields%pressure%dimensions == [character(len=8) :: "","","z"]), &
                     "profile physical dimension")
-   call assert_true(all(fields%u%dimensions == [character(len=8) :: "x_face","y","z"]), &
+   call assert_true(all(fields%u%dimensions == [character(len=8) :: "x_edge","y","z"]), &
                     "u staggering")
-   call assert_true(all(fields%v%dimensions == [character(len=8) :: "x","y_face","z"]), &
+   call assert_true(all(fields%v%dimensions == [character(len=8) :: "x","y_edge","z"]), &
                     "v staggering")
    call assert_true(all(fields%w%dimensions == [character(len=8) :: "x","y","z_face"]), &
                     "w staggering")
