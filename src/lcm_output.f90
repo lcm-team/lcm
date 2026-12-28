@@ -2,15 +2,15 @@
 !>
 module lcm_output
    use iso_fortran_env, only: real32, real64, int64, output_unit
-   use mpi_f08, only: MPI_Wtime, MPI_Gather, MPI_Cart_coords, MPI_Barrier, MPI_Request,&
+   use mpi_f08, only: MPI_Gather, MPI_Cart_coords, MPI_Barrier, MPI_Request,           &
                       MPI_Isend, MPI_Irecv, MPI_Wait, MPI_Waitall, MPI_Cart_rank,      &
                       MPI_SUCCESS, MPI_REAL, MPI_INFO_NULL, MPI_REQUEST_NULL,          &
                       MPI_STATUSES_IGNORE, MPI_STATUS_IGNORE
    use netcdf, only: nf90_strerror, nf90_inq_varid, nf90_var_par_access,               &
-                     nf90_create, nf90_open, nf90_close, nf90_def_dim,                 &
+                     nf90_create, nf90_open, nf90_close, nf90_enddef, nf90_def_dim,    &
                      nf90_put_att, nf90_def_var, nf90_def_var_fill, nf90_put_var,      &
                      NF90_NOERR, NF90_NETCDF4, NF90_WRITE, NF90_COLLECTIVE,            &
-                     NF90_GLOBAL, NF90_FLOAT, NF90_NOFILL
+                     NF90_GLOBAL, NF90_FLOAT, NF90_DOUBLE, NF90_NOFILL
 
    use lcm_types,          only: lcm_output_t, lcm_grid_t, lcm_var_t, lcm_list_fields_t
    use lcm_config_state,   only: config_state
@@ -32,28 +32,25 @@ contains
    !> Then from root process creates the netCDF4 file and defines the dims, vars, attrs.
    !> At last I/O writes fields data to disk (single precision) in parallel from all node heads.
    !> The result is a single file for the global fields for one time step.
-   subroutine lcm_write_global_3d_fields(config_out3d, outspeed, current_lcm_step, time_step, time_elapsed)
+   subroutine lcm_write_global_3d_fields(config_out3d, outspeed, time_elapsed)
       type(lcm_output_t), intent(in) :: config_out3d
       character(4), intent(in) :: outspeed
-      integer, intent(in)      :: current_lcm_step
-      real(real64), intent(in) :: time_step
       real(real64), intent(in) :: time_elapsed
 
       character(40) :: filename = ''
       character(30) :: varname_out = ''
       logical :: found_var, found_x_edge, found_y_edge, found_half_level
-      integer :: ncid, dimid_x, dimid_y, dimid_z
+      integer :: ncid, dimid_t, dimid_x, dimid_y, dimid_z
       integer :: dimid_x_center, dimid_x_edge, dimid_y_center, dimid_y_edge, dimid_z_fl, dimid_z_hl
       integer :: m, n, p, k
-      integer :: rank_i, len_node_x, len_global_x, len_global_y, len_global_z
+      integer :: rank_i, len_node_x, len_global_x, len_global_y, len_global_z, coordid
       integer :: num_out_fields, num_calc_fields, num_coords, nhours, nminutes, nseconds, ierr
       integer(int64) :: elapsed_seconds
       real(real64)   :: start_time, end_time
       type(lcm_list_fields_t) :: list_out_fields(99)
       type(lcm_list_fields_t) :: list_calc_fields(99)
 
-      if (parallel_state%intranode%dimensions(2) * grid_state%grid%ny_local      &
-            /= grid_state%grid%ny_global) then
+      if (parallel_state%intranode%dimensions(2) * grid_state%grid%ny_local /= grid_state%grid%ny_global) then
          error stop 'intranode dimensions are not set up correctly'
       endif
 
@@ -92,17 +89,16 @@ contains
             enddo
 
             if (.not. found_var .and. parallel_state%global%rank == 0) then
-               print *, 'LCM could not find a var_name specified in the out3d%variables: ',  &
-                        trim(varname_out)
+               print *, 'LCM could not find a var_name specified in the out3d%variables: ', trim(varname_out)
             endif
          endif
       enddo
-      if (parallel_state%global%rank == 0) then
-         !print *, 'num_out_fields:', num_out_fields
-         do n = 1, num_out_fields
-            print *, 'putting out: ', trim(list_out_fields(n)%p%var_name)
-         enddo
-      endif
+      !if (parallel_state%global%rank == 0) then
+      !   print *, 'num_out_fields:', num_out_fields
+      !   do n = 1, num_out_fields
+      !      print *, 'putting out: ', trim(list_out_fields(n)%p%var_name)
+      !   enddo
+      !endif
 
       !> calculate diagnostic local fields
 
@@ -128,8 +124,7 @@ contains
          write (filename,'(a,a,a,i2.2,a,i2.2,a,i2.2,a,a)') 'lcm_out3d_', outspeed, '_', &
                   nhours, 'h', nminutes, 'm', nseconds, 's', '.nc'
       elseif (trim(config_out3d%filename_type) == 'sec') then
-         write (filename,'(a,a,a,i5.5,a,a)') 'lcm_out3d_', outspeed, '_', &
-                  elapsed_seconds, 's', '.nc'
+         write (filename,'(a,a,a,i5.5,a,a)') 'lcm_out3d_', outspeed, '_', elapsed_seconds, 's', '.nc'
       endif
 
       print *, 'writing to netcdf4 file now to filename: ', trim(filename)
@@ -140,6 +135,8 @@ contains
          call nc_wrap(nf90_create(path=trim(filename), cmode=NF90_NETCDF4, ncid=ncid))
 
          !> write dimensions
+
+         call nc_wrap(nf90_def_dim(ncid=ncid, name='time', len=1, dimid=dimid_t))
 
          call nc_wrap(nf90_def_dim(ncid=ncid, name='x_center', len=grid_state%grid%nx_global, dimid=dimid_x_center))
          if (found_x_edge) then
@@ -157,14 +154,38 @@ contains
          endif
 
 
+         !> create coordinate variables and their attributes
+
+         call nc_def_var(ncid=ncid, xtype=NF90_DOUBLE, ndims=1, dimids=[dimid_t], var_name='time',   &
+                         long_name='Time since start of simulation', units='s')
+
+         call nc_def_var(ncid=ncid, xtype=NF90_FLOAT, ndims=1, dimids=[dimid_x_center], var_name='x_center',   &
+                         long_name='Horizontal distance of cell centers in x-direction from domain border', units='m')
+         if (found_x_edge) then
+            call nc_def_var(ncid=ncid, xtype=NF90_FLOAT, ndims=1, dimids=[dimid_x_edge], var_name='x_edge',    &
+                            long_name='Horizontal distance of cell edges in x-direction from domain border', units='m')
+         endif
+
+         call nc_def_var(ncid=ncid, xtype=NF90_FLOAT, ndims=1, dimids=[dimid_y_center], var_name='y_center',   &
+                         long_name='Horizontal distance of cell centers in y-direction from domain border', units='m')
+         if (found_y_edge) then
+            call nc_def_var(ncid=ncid, xtype=NF90_FLOAT, ndims=1, dimids=[dimid_y_edge], var_name='y_edge',    &
+                            long_name='Horizontal distance of cell edges in y-direction from domain border', units='m')
+         endif
+
+         call nc_def_var(ncid=ncid, xtype=NF90_FLOAT, ndims=1, dimids=[dimid_z_fl], var_name='full_level',     &
+                         long_name='Height above ground of full levels (cell centers)', units='m')
+         if (found_half_level) then
+            call nc_def_var(ncid=ncid, xtype=NF90_FLOAT, ndims=1, dimids=[dimid_z_hl], var_name='half_level',  &
+                            long_name='Height above ground of half levels (cell top & bottom)', units='m')
+         endif
+
+
          !> write global attributes
 
          call nc_def_global_attr(ncid, 'title', 'Output file of 3d fields created from LCM')
          call nc_def_global_attr(ncid, 'source', 'DALES-LCM')
          call nc_def_global_attr(ncid, 'institution', 'Institut für Meteorologie | Freie Universität Berlin')
-         call nc_def_global_attr(ncid, 'lcm_step', content_int=current_lcm_step)
-         call nc_def_global_attr(ncid, 'elapsed_time_sec', content_real64=time_elapsed)
-         call nc_def_global_attr(ncid, 'last_time_step_sec', content_real64=time_step)
          !call nc_def_global_attr(ncid, 'Conventions', 'CF-1.13')
 
 
@@ -187,14 +208,49 @@ contains
                dimid_z = dimid_z_hl
             endif
 
-            call nc_def_var(ncid=ncid,                                  &
-                            xtype=NF90_FLOAT,                           &
-                            ndims=3,                                    &
-                            dimids=[dimid_x, dimid_y, dimid_z],         &
-                            var_name=list_out_fields(n)%p%var_name,     &
-                            long_name=list_out_fields(n)%p%long_name,   &
+            call nc_def_var(ncid=ncid, xtype=NF90_FLOAT, ndims=3, dimids=[dimid_x, dimid_y, dimid_z],          &
+                            var_name=list_out_fields(n)%p%var_name, long_name=list_out_fields(n)%p%long_name,  &
                             units=list_out_fields(n)%p%units)
          enddo
+
+
+         !> write coordinates values from root
+
+         call nc_wrap(nf90_enddef(ncid))
+
+         call nc_wrap(nf90_inq_varid(ncid, 'time', coordid))
+         call nc_wrap(nf90_put_var(ncid=ncid, varid=coordid, start=[1], count=[1], values=[time_elapsed]))
+
+         call nc_wrap(nf90_inq_varid(ncid, 'x_center', coordid))
+         call nc_wrap(nf90_put_var(ncid=ncid, varid=coordid, start=[1], count=[grid_state%grid%nx_global],        &
+                                   values=arange_step(start=grid_state%grid%dx/2, step=grid_state%grid%dx,        &
+                                                      num=grid_state%grid%nx_global)))
+         if (found_x_edge) then
+            call nc_wrap(nf90_inq_varid(ncid, 'x_edge', coordid))
+            call nc_wrap(nf90_put_var(ncid=ncid, varid=coordid, start=[1], count=[grid_state%grid%nx_global+1],   &
+                                      values=arange_step(start=0.0_real64, step=grid_state%grid%dx,               &
+                                                         num=grid_state%grid%nx_global+1)))
+         endif
+
+         call nc_wrap(nf90_inq_varid(ncid, 'y_center', coordid))
+         call nc_wrap(nf90_put_var(ncid=ncid, varid=coordid, start=[1], count=[grid_state%grid%ny_global],        &
+                                   values=arange_step(start=grid_state%grid%dy/2, step=grid_state%grid%dy,        &
+                                                      num=grid_state%grid%ny_global)))
+         if (found_y_edge) then
+            call nc_wrap(nf90_inq_varid(ncid, 'y_edge', coordid))
+            call nc_wrap(nf90_put_var(ncid=ncid, varid=coordid, start=[1], count=[grid_state%grid%ny_global+1],   &
+                                      values=arange_step(start=0.0_real64, step=grid_state%grid%dy,               &
+                                                         num=grid_state%grid%ny_global+1)))
+         endif
+
+         call nc_wrap(nf90_inq_varid(ncid, 'full_level', coordid))
+         call nc_wrap(nf90_put_var(ncid=ncid, varid=coordid, start=[1], count=[grid_state%grid%nz],        &
+                                   values=grid_state%grid%z_center))
+         if (found_half_level) then
+            call nc_wrap(nf90_inq_varid(ncid, 'half_level', coordid))
+            call nc_wrap(nf90_put_var(ncid=ncid, varid=coordid, start=[1], count=[grid_state%grid%nz+1],   &
+                                      values=grid_state%grid%z_face))
+         endif
 
          call nc_wrap(nf90_close(ncid))
       endif
@@ -208,8 +264,6 @@ contains
 
 
       !> write variable values to created variables in parallel with all node heads
-
-      !start_time = MPI_Wtime()
 
       call nc_wrap(nf90_open(path=trim(filename), mode=NF90_WRITE, ncid=ncid,    &
                              comm=parallel_state%internode%communicator%MPI_Val, &
@@ -227,16 +281,12 @@ contains
 
       call nc_wrap(nf90_close(ncid))
 
-      !end_time = MPI_Wtime()
-      !print *, 'finished writing from node head to file in', end_time - start_time, 's'
-
    end subroutine lcm_write_global_3d_fields
 
    !> wrapper routine for defining global netcdf attributes
    !> when calling this routine, if not specified with a keyword,
    !> the default is string content
-   subroutine nc_def_global_attr(ncid, name, content_str, content_int,  &
-                                 content_real32, content_real64)
+   subroutine nc_def_global_attr(ncid, name, content_str, content_int, content_real32, content_real64)
       integer, intent(in)                :: ncid
       character(*), intent(in)           :: name
       character(*), intent(in), optional :: content_str
@@ -245,27 +295,18 @@ contains
       real(real64), intent(in), optional :: content_real64
 
       if (present(content_str)) then
-         call nc_wrap(nf90_put_att(ncid=ncid, varid=NF90_GLOBAL, &
-                                   name=trim(name),              &
-                                   values=content_str))
+         call nc_wrap(nf90_put_att(ncid=ncid, varid=NF90_GLOBAL, name=trim(name), values=content_str))
       elseif (present(content_int)) then
-         call nc_wrap(nf90_put_att(ncid=ncid, varid=NF90_GLOBAL, &
-                                   name=trim(name),              &
-                                   values=content_int))
+         call nc_wrap(nf90_put_att(ncid=ncid, varid=NF90_GLOBAL, name=trim(name), values=content_int))
       elseif (present(content_real32)) then
-         call nc_wrap(nf90_put_att(ncid=ncid, varid=NF90_GLOBAL, &
-                                   name=trim(name),              &
-                                   values=content_real32))
+         call nc_wrap(nf90_put_att(ncid=ncid, varid=NF90_GLOBAL, name=trim(name), values=content_real32))
       elseif (present(content_real64)) then
-         call nc_wrap(nf90_put_att(ncid=ncid, varid=NF90_GLOBAL, &
-                                   name=trim(name),              &
-                                   values=content_real64))
+         call nc_wrap(nf90_put_att(ncid=ncid, varid=NF90_GLOBAL, name=trim(name), values=content_real64))
       endif
    end subroutine nc_def_global_attr
 
    !> wrapper routine for defining a netcdf variable and filling its attributes
-   subroutine nc_def_var(ncid, xtype, ndims, dimids,     &
-                         var_name, long_name, units)
+   subroutine nc_def_var(ncid, xtype, ndims, dimids, var_name, long_name, units)
       integer, intent(in)                :: ncid
       integer, intent(in)                :: xtype
       integer, intent(in)                :: ndims
@@ -275,18 +316,12 @@ contains
       character(*), intent(in)           :: units
       integer :: varid
 
-      call nc_wrap(nf90_def_var(ncid=ncid, varid=varid,   &
-                                name=var_name,            &
-                                xtype=xtype,              &
+      call nc_wrap(nf90_def_var(ncid=ncid, varid=varid, name=trim(var_name), xtype=xtype,    &
                                 !> dimensions have to be flipped (Fortran <--> C order):
                                 dimids=dimids(ndims:1:-1)))
-      call nc_wrap(nf90_put_att(ncid=ncid, varid=varid,   &
-                                name='long_name',         &
-                                values=long_name))
-      call nc_wrap(nf90_put_att(ncid=ncid, varid=varid,   &
-                                name='units',             &
-                                values=units))
-      call nc_wrap(nf90_def_var_fill(ncid, varid, NF90_NOFILL, 0.0_real64))
+      call nc_wrap(nf90_put_att(ncid=ncid, varid=varid, name='long_name', values=trim(long_name)))
+      call nc_wrap(nf90_put_att(ncid=ncid, varid=varid, name='units', values=trim(units)))
+      call nc_wrap(nf90_def_var_fill(ncid, varid, NF90_NOFILL, 0.0_real32))
    end subroutine nc_def_var
 
    !> wrapper routine for writing 3d values to a netcdf variable
@@ -327,12 +362,12 @@ contains
       call nc_wrap(nf90_inq_varid(ncid, trim(variable%var_name), varid))
       call nc_wrap(nf90_var_par_access(ncid, varid, NF90_COLLECTIVE))
 
-      call nc_wrap(nf90_put_var(ncid=ncid, varid=varid,                                         &
+      call nc_wrap(nf90_put_var(ncid=ncid, varid=varid,                                      &
                                 !> dimensions have to be flipped (Fortran <--> C order):
-                                values=reshape(variable%values_nodewise_agg(:lim_x, :, :),      &
-                                               shape=[len_global_z, len_global_y, end_x],  &
-                                               order=[3, 2, 1]),                                &
-                                start=[1, 1, internode%rank*len_node_x+1],                      &
+                                values=reshape(variable%values_nodewise_agg(:lim_x, :, :),   &
+                                               shape=[len_global_z, len_global_y, end_x],    &
+                                               order=[3, 2, 1]),                             &
+                                start=[1, 1, internode%rank*len_node_x+1],                   &
                                 count=[len_global_z, len_global_y, end_x]))
 
       if (present(lprint_level_stats)) then
@@ -342,8 +377,7 @@ contains
                         'min=', minval(variable%values_nodewise_agg(:,:,k)),  &
                         'max=', maxval(variable%values_nodewise_agg(:,:,k)),  &
                         'mean=', sum(variable%values_nodewise_agg(:,:,k))/    &
-                           (real(len_node_x, kind=real32)                     &
-                            *real(len_global_y, kind=real32))
+                           (real(len_node_x, kind=real32)*real(len_global_y, kind=real32))
             enddo
          endif
       endif
@@ -405,8 +439,7 @@ contains
          variable%values_nodewise_agg(:,:,:) = -999.0_real32
 
          call MPI_Gather(real(variable%values(:lim_x,:lim_y,:), kind=real32), n3d_local, MPI_REAL,  &
-                         node_buffer1d, n3d_local, MPI_REAL,                                        &
-                         0, intranode%communicator, ierr)
+                         node_buffer1d, n3d_local, MPI_REAL, 0, intranode%communicator, ierr)
          if (ierr /= MPI_SUCCESS) then
             error stop 'LCM failed to gather the intranode field3d on intranode rank 0'
          endif
@@ -415,8 +448,7 @@ contains
          do rank_i = 0, intranode%size - 1
             call MPI_Cart_coords(intranode%communicator, rank_i, 2, coords_i, ierr)
             if (ierr /= MPI_SUCCESS) then
-               error stop 'LCM failed to get the intranode cartesian ' //        &
-                          'coordinates on intranode rank 0'
+               error stop 'LCM failed to get the intranode cartesian coordinates on intranode rank 0'
             endif
 
             start_x = coords_i(1) * lim_x + 1
@@ -435,8 +467,7 @@ contains
       else
          allocate(dummy_recv(n3d_local))
          call MPI_Gather(real(variable%values(:lim_x,:lim_y,:), kind=real32), n3d_local, MPI_REAL,  &
-                         dummy_recv, n3d_local, MPI_REAL,                                           &
-                         0, intranode%communicator, ierr)
+                         dummy_recv, n3d_local, MPI_REAL, 0, intranode%communicator, ierr)
          if (ierr /= MPI_SUCCESS) then
             error stop 'LCM failed to gather the intranode field3d on intranode rank /= 0'
          endif
@@ -459,11 +490,11 @@ contains
                call MPI_Isend(send_buffer, lim_y*nz, MPI_REAL, dest=0, tag=1,                      &
                               comm=intranode%communicator, request=request_send, ierror=ierr)
                if (ierr /= MPI_SUCCESS) then
-                  error stop 'LCM failed in Isend'
+                  error stop 'LCM failed in comm_intranode_3d_field: Isend'
                endif
                call MPI_Wait(request_send, MPI_STATUS_IGNORE, ierr)
                if (ierr /= MPI_SUCCESS) then
-                  error stop 'LCM failed in Wait'
+                  error stop 'LCM failed in comm_intranode_3d_field: Wait'
                endif
                deallocate(send_buffer)
             endif
@@ -474,11 +505,9 @@ contains
                !> root rank is also participating in last data row of node
                edge_comm_size = intranode%dimensions(2) - 1
                rank_shift = 1
-               print *, 'x_edge: use shift 1 and edge_comm_size', edge_comm_size
             else
                edge_comm_size = intranode%dimensions(2)
                rank_shift = 0
-               print *, 'x_edge: use shift 0 and edge_comm_size', edge_comm_size
             endif
             allocate(request_recv(edge_comm_size))
             allocate(recv_buffer(lim_y, nz, edge_comm_size))
@@ -487,19 +516,19 @@ contains
                coords_i = [intranode%dimensions(1) - 1, i - 1 + rank_shift]
                call MPI_Cart_rank(intranode%communicator, coords_i, send_rank, ierr)
                if (ierr /= MPI_SUCCESS) then
-                  error stop 'LCM failed in Cart_rank'
+                  error stop 'LCM failed in comm_intranode_3d_field: Cart_rank'
                endif
 
                request_recv(i) = MPI_REQUEST_NULL
                call MPI_Irecv(recv_buffer(:,:,i), lim_y*nz, MPI_REAL, source=send_rank, tag=1,     &
                               comm=intranode%communicator, request=request_recv(i), ierror=ierr)
                if (ierr /= MPI_SUCCESS) then
-                  error stop 'LCM failed in IRecv'
+                  error stop 'LCM failed in comm_intranode_3d_field: IRecv'
                endif
             enddo
             call MPI_Waitall(edge_comm_size, request_recv, MPI_STATUSES_IGNORE, ierr)
             if (ierr /= MPI_SUCCESS) then
-               error stop 'LCM failed in Waitall'
+               error stop 'LCM failed in comm_intranode_3d_field: Waitall'
             endif
 
             do i = 1, edge_comm_size
@@ -528,11 +557,11 @@ contains
                call MPI_Isend(send_buffer, lim_x*nz, MPI_REAL, dest=0, tag=1,                      &
                               comm=intranode%communicator, request=request_send, ierror=ierr)
                if (ierr /= MPI_SUCCESS) then
-                  error stop 'LCM failed in Isend'
+                  error stop 'LCM failed in comm_intranode_3d_field: Isend'
                endif
                call MPI_Wait(request_send, MPI_STATUS_IGNORE, ierr)
                if (ierr /= MPI_SUCCESS) then
-                  error stop 'LCM failed in Wait'
+                  error stop 'LCM failed in comm_intranode_3d_field: Wait'
                endif
                deallocate(send_buffer)
             endif
@@ -543,11 +572,9 @@ contains
                !> root rank is also participating in last data row of node
                edge_comm_size = intranode%dimensions(1) - 1
                rank_shift = 1
-               print *, 'y_edge: use shift 1 and edge_comm_size', edge_comm_size
             else
                edge_comm_size = intranode%dimensions(1)
                rank_shift = 0
-               print *, 'y_edge: use shift 0 and edge_comm_size', edge_comm_size
             endif
             allocate(request_recv(edge_comm_size))
             allocate(recv_buffer(lim_x, nz, edge_comm_size))
@@ -556,19 +583,19 @@ contains
                coords_i = [i - 1 + rank_shift, intranode%dimensions(2) - 1]
                call MPI_Cart_rank(intranode%communicator, coords_i, send_rank, ierr)
                if (ierr /= MPI_SUCCESS) then
-                  error stop 'LCM failed in Cart_rank'
+                  error stop 'LCM failed in comm_intranode_3d_field: Cart_rank'
                endif
 
                request_recv(i) = MPI_REQUEST_NULL
                call MPI_Irecv(recv_buffer(:,:,i), lim_x*nz, MPI_REAL, source=send_rank, tag=1,     &
                               comm=intranode%communicator, request=request_recv(i), ierror=ierr)
                if (ierr /= MPI_SUCCESS) then
-                  error stop 'LCM failed in IRecv'
+                  error stop 'LCM failed in comm_intranode_3d_field: IRecv'
                endif
             enddo
             call MPI_Waitall(edge_comm_size, request_recv, MPI_STATUSES_IGNORE, ierr)
             if (ierr /= MPI_SUCCESS) then
-               error stop 'LCM failed in Waitall'
+               error stop 'LCM failed in comm_intranode_3d_field: Waitall'
             endif
 
             do i = 1, edge_comm_size
@@ -582,5 +609,17 @@ contains
       endif
 
    end subroutine comm_intranode_3d_field
+
+   pure function arange_step(start, step, num) result(array)
+      real(real64), intent(in)  :: start, step
+      integer, intent(in)       :: num
+      real(real32), allocatable :: array(:)
+      integer :: i
+
+      allocate(array(num))
+      do i = 1, num
+         array(i) = real(start, kind=real32) + real(i-1, kind=real32) * real(step, kind=real32)
+      enddo
+   end function arange_step
 
 end module lcm_output

@@ -43,7 +43,7 @@ contains
       if(config_state%switch_lem_micro.and.config_state%switch_ice)error stop 'LEM SGS supports warm liquid only'
       if(config_state%switch_lem_micro)call lcm_validate_lem_environment()
       call initialize_lcm_step_counter()
-      call run_lcm_advance_sequence(time_step, time_elapsed-time_step)
+      call run_lcm_advance_sequence(time_step, time_elapsed)
       current_lcm_step = current_lcm_step + 1
    end subroutine lcm_advance
 
@@ -130,7 +130,7 @@ contains
                call MPI_Barrier(parallel_state%global%communicator)
                start_time = MPI_Wtime()
 
-               call lcm_write_global_3d_fields(config_out3d, outspeed, current_lcm_step, time_step, time_elapsed)
+               call lcm_write_global_3d_fields(config_out3d, outspeed, time_elapsed)
 
                call MPI_Barrier(parallel_state%global%communicator)
                end_time = MPI_Wtime()
@@ -152,7 +152,7 @@ contains
                call MPI_Barrier(parallel_state%global%communicator)
                start_time = MPI_Wtime()
 
-               call lcm_write_global_3d_fields(config_out3d, outspeed, current_lcm_step, time_step, time_elapsed)
+               call lcm_write_global_3d_fields(config_out3d, outspeed, time_elapsed)
 
                call MPI_Barrier(parallel_state%global%communicator)
                end_time = MPI_Wtime()
