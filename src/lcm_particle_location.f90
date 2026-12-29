@@ -87,11 +87,11 @@ contains
       integer :: mid
       integer :: start
 
-      if (z < grid_state%grid%z_face(1)) then
+      if (z < grid_state%grid%zh(1)) then
          index = 0
          return
       endif
-      if (z >= grid_state%grid%z_face(grid_state%grid%nz + 1)) then
+      if (z >= grid_state%grid%zh(grid_state%grid%nz + 1)) then
          index = grid_state%grid%nz + 1
          return
       endif
@@ -101,7 +101,7 @@ contains
 
       do while (finish - start > 1)
          mid = (start + finish) / 2
-         if (z >= grid_state%grid%z_face(mid)) then
+         if (z >= grid_state%grid%zh(mid)) then
             start = mid
          else
             finish = mid

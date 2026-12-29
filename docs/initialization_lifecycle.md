@@ -188,10 +188,10 @@ the host grid and should exist before `lcm_initialize`.
 | `nx_sb`, `ny_sb` | `grid_state%nx_sb`, `grid_state%ny_sb` | Covered from `global_i_start` and `global_j_start`. |
 | `gpxs(0:nx+1)` | `grid_state%gpxs(:)` | Covered in `lcm_set_grid`. |
 | `gpys(0:ny+1)` | `grid_state%gpys(:)` | Covered in `lcm_set_grid`. |
-| `gpzs(1:nz)` | `grid_state%gpzs(:)` | Covered from host `z_face(:)`. |
+| `gpzs(1:nz)` | `grid_state%gpzs(:)` | Covered from host `zh(:)`. |
 | `gpxc(-1:nx+1)` | `grid_state%gpxc(:)` | Covered in `lcm_set_grid`. |
 | `gpyc(-1:ny+1)` | `grid_state%gpyc(:)` | Covered in `lcm_set_grid`. |
-| `gpzc(1:nzm)` | `grid_state%gpzc(:)` | Covered from host `z_center(:)`. |
+| `gpzc(1:nzm)` | `grid_state%gpzc(:)` | Covered from host `zf(:)`. |
 | `x1u/x2u`, `y1u/y2u`, etc. | `grid_state%x1u`, `grid_state%x2u`, etc. | Covered as derived halo/field bounds. |
 
 The audit does not identify additional grid-helper state that must be

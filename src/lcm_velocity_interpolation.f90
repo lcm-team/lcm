@@ -64,9 +64,9 @@ contains
          v = fields%v%values(i, j, k)
       endif
 
-      gamma = clamp_unit_interval((z - grid_state%grid%z_face(k)) / &
-                                  (grid_state%grid%z_face(k + 1) - &
-                                   grid_state%grid%z_face(k)))
+      gamma = clamp_unit_interval((z - grid_state%grid%zh(k)) / &
+                                  (grid_state%grid%zh(k + 1) - &
+                                   grid_state%grid%zh(k)))
       w = fields%w%values(i, j, k) * (1.0_real64 - gamma) + &
           fields%w%values(i, j, k + 1) * gamma
    end subroutine lcm_interpolate_particle_velocity

@@ -245,11 +245,11 @@ contains
 
          call nc_wrap(nf90_inq_varid(ncid, 'full_level', coordid))
          call nc_wrap(nf90_put_var(ncid=ncid, varid=coordid, start=[1], count=[grid_state%grid%nz],        &
-                                   values=grid_state%grid%z_center))
+                                   values=grid_state%grid%zf))
          if (found_half_level) then
             call nc_wrap(nf90_inq_varid(ncid, 'half_level', coordid))
             call nc_wrap(nf90_put_var(ncid=ncid, varid=coordid, start=[1], count=[grid_state%grid%nz+1],   &
-                                      values=grid_state%grid%z_face))
+                                      values=grid_state%grid%zh))
          endif
 
          call nc_wrap(nf90_close(ncid))

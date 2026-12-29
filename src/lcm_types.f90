@@ -53,8 +53,8 @@ module lcm_types
       real(real64) :: dx = 0.0_real64
       real(real64) :: dy = 0.0_real64
 
-      real(real64), allocatable :: z_center(:)
-      real(real64), allocatable :: z_face(:)
+      real(real64), allocatable :: zf(:)     ! height above ground of full level (cell centers)
+      real(real64), allocatable :: zh(:)     ! height above ground of half level (cell top & bottom)
       real(real64), allocatable :: dz(:)
 
       integer :: halo_x = 0
@@ -413,8 +413,8 @@ contains
    end subroutine lcm_init_config
 
    subroutine lcm_init_grid(grid, nx_local, ny_local, nz, nx_global, ny_global, &
-                            i_start, i_end, j_start, j_end, dx, dy, z_center, &
-                            z_face, dz, halo_x, halo_y, halo_z,                &
+                            i_start, i_end, j_start, j_end, dx, dy, zf, zh, dz, &
+                            halo_x, halo_y, halo_z,                             &
                             global_i_start, global_j_start, y_dimension)
       type(lcm_grid_t), intent(out) :: grid
       integer, intent(in) :: nx_local
@@ -428,8 +428,8 @@ contains
       integer, intent(in) :: j_end
       real(real64), intent(in) :: dx
       real(real64), intent(in) :: dy
-      real(real64), intent(in) :: z_center(:)
-      real(real64), intent(in) :: z_face(:)
+      real(real64), intent(in) :: zf(:)
+      real(real64), intent(in) :: zh(:)
       real(real64), intent(in) :: dz(:)
       integer, intent(in) :: halo_x
       integer, intent(in) :: halo_y
@@ -453,12 +453,12 @@ contains
       grid%dx = dx
       grid%dy = dy
 
-      allocate(grid%z_center(size(z_center)))
-      allocate(grid%z_face(size(z_face)))
+      allocate(grid%zf(size(zf)))
+      allocate(grid%zh(size(zh)))
       allocate(grid%dz(size(dz)))
 
-      grid%z_center = z_center
-      grid%z_face = z_face
+      grid%zf = zf
+      grid%zh = zh
       grid%dz = dz
 
       grid%halo_x = halo_x

@@ -887,7 +887,7 @@ contains
       call set_particle_position(i, j, k, seed_id, particle)
       particle%w_sedi = 0.0_real64
       particle%temperature = fields%tabs_LCM%values(i,j,k) + &
-         gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
+         gravity / specific_heat_dry_air * grid_state%grid%zf(k)
       particle%qv = fields%qv_LCM%values(i,j,k)
    end subroutine init_particle_properties
 
@@ -906,7 +906,7 @@ contains
       else
          particle%y = 0.5_real64 * grid_state%grid%dy
       endif
-      particle%z = grid_state%grid%z_face(k) + &
+      particle%z = grid_state%grid%zh(k) + &
                    real(randomu(seed_id), real64) * grid_state%grid%dz(k)
    end subroutine set_particle_position
 
@@ -1422,7 +1422,7 @@ contains
 
       do n = 1, cell_particles(i,j,k)%count
          cell_particles(i,j,k)%particles(n)%temperature = &
-            cell_temperature + gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
+            cell_temperature + gravity / specific_heat_dry_air * grid_state%grid%zf(k)
          cell_particles(i,j,k)%particles(n)%qv = cell_qv
          cell_particles(i,j,k)%particles(n)%eta = &
             cell_qv - qsatw(cell_temperature, fields%pressure%values(1,1,k))
