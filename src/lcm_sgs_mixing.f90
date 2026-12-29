@@ -75,7 +75,7 @@ contains
   real(real64),allocatable::phi(:,:),nextphi(:,:)
   real(real64)::rho,V,carrier,rl_mean,rl,tprev,pprev,qprev,eta_target
   real(real64)::dz,ds,eta,Lt,eddy_D,molecular_D,lambda,h,phi_tmp(3),tau,tau_sed,eddy_size
-  ! Cells are not TARGETs; use diqv_3d_noderect cell access to keep storage ownership unchanged.
+  ! Cells are not TARGETs; use direct cell access to keep storage ownership unchanged.
   Np=cell_particles(i,j,k)%count
   if(Np>=100000)error stop 'SAM LEM ordering supports fewer than 100000 particles per cell'
   rho=fields%density%values(1,1,k)

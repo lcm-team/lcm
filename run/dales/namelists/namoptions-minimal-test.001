@@ -79,14 +79,12 @@ n_aero     =  70000000.0, 0.0, 0.0, 0.0
 switch_ice =  .false.
 
 out3d_fast%switch    = .true.
-out3d_fast%dt        = 5.
-out3d_fast%variables = 'static_energy', 'temperature', 'qv'
-out3d_fast%filename_type = 'hms'
+out3d_fast%dt        = 2.
+out3d_fast%variables = 'temperature', 'qv'
 
 out3d_slow%switch    = .true.
-out3d_slow%dt        = 16.
-out3d_slow%variables = 'static_energy', 'temperature', 'qv'
-out3d_slow%filename_type = 'sec'
+out3d_slow%dt        = 10.
+out3d_slow%variables = 'temperature', 'u', 'v', 'w'
 /
 
 &TIMER
