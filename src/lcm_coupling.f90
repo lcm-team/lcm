@@ -20,7 +20,7 @@ contains
       if (.not. allocated(fields%tabs_LCM%values)) error stop 'LCM thermodynamic fields have not been allocated'
       fields%qv_LCM%values(:,:,:) = fields%qv_host%values
       do k = 1, size(fields%tabs_LCM%values,3)
-         gamaz = gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
+         gamaz = gravity / specific_heat_dry_air * grid_state%grid%zf(k)
          fields%tabs_LCM%values(:,:,k) = fields%static_energy_host%values(:,:,k) - gamaz
          do j = 1, size(fields%tabs_LCM%values,2)
             do i = 1, size(fields%tabs_LCM%values,1)
@@ -45,7 +45,7 @@ contains
          error stop 'LCM thermodynamic output shape does not match the local grid'
       endif
       do k = 1, size(fields%tabs_LCM%values,3)
-         gamaz = gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
+         gamaz = gravity / specific_heat_dry_air * grid_state%grid%zf(k)
          static_energy(:,:,k) = fields%tabs_LCM%values(:,:,k) + gamaz
       enddo
       qv(:,:,:) = fields%qv_LCM%values

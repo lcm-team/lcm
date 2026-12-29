@@ -72,7 +72,7 @@ call lcm_set_field(fields%pressure, reshape(pressure, [1,1,nz]))
 A zero-sized storage dimension would contain no values; unused storage axes
 use a singleton extent of one.
 Output dimensions must describe the physical field, rather than its storage
-rank: pressure and density remain vertical profiles, with only `z` (and `time`
+rank: pressure and density remain vertical profiles, with only `full_level` (and `time`
 when recorded over time). A writer should use `variable%values(1,1,:)` for that profile;
 it must not interpret the singleton storage axes as horizontal coordinates.
 The `lcm_var_t` structure stores `values`, `var_name`, `long_name`, `units`,
@@ -84,7 +84,7 @@ For example:
 fields%static_energy_host%values
 fields%static_energy_host%units
 fields%pressure%values(1,1,:)
-fields%pressure%dimensions ! ["", "", "z"] (padded character strings)
+fields%pressure%dimensions ! ["", "", "full_level"] (padded character strings)
 ```
 
 Descriptive metadata is initialized with the container; grid setup supplies the
@@ -97,7 +97,7 @@ preserve shape checks and keep metadata unchanged. Values are independently
 allocated copies, not aliases of host memory.
 
 `lcm_set_grid` configures each variable's `expected_shape` once,
-including face staggering and `(1,1,nz)` profiles. It does not allocate values,
+including shape in staggered dimensions and `(1,1,nz)` profiles. It does not allocate values,
 so optional inputs remain absent until supplied. `lcm_allocate_field` allocates
 from this caller-configured shape. It
 validates existing storage and preserves its data instead of resizing it.
@@ -127,8 +127,10 @@ An unallocated `values` array means the input has not been supplied or the
 working/diagnostic field has not been initialized. There is no
 separate datatype or readiness flag. Writers take dimension names from the
 nonempty entries of `dimensions` and lengths from the matching axes of `values`.
-Velocity face-coordinate names are `x_face`, `y_face` and `z_face`; volume fields
-use `x`, `y`, `z`. A horizontal surface variable can use `x`, `y`, an empty
+Staggered coordinate names (e.g. in horizontal velocities or fluxes) are `x_edge` and `y_edge`.
+The staggered vertical coordinate is called `half_level` and e.g. the vertical velocity or vertical fluxes use it.
+Volume fields use `x_center`, `y_center`, `full_level`.
+A horizontal surface variable can use `x_center`, `y_center`, an empty
 third name, and `(nx,ny,1)` storage, using the same `lcm_var_t`.
 This change does not modify output files or implement the writer from PR #88.
 
@@ -186,10 +188,10 @@ the host grid and should exist before `lcm_initialize`.
 | `nx_sb`, `ny_sb` | `grid_state%nx_sb`, `grid_state%ny_sb` | Covered from `global_i_start` and `global_j_start`. |
 | `gpxs(0:nx+1)` | `grid_state%gpxs(:)` | Covered in `lcm_set_grid`. |
 | `gpys(0:ny+1)` | `grid_state%gpys(:)` | Covered in `lcm_set_grid`. |
-| `gpzs(1:nz)` | `grid_state%gpzs(:)` | Covered from host `z_face(:)`. |
+| `gpzs(1:nz)` | `grid_state%gpzs(:)` | Covered from host `zh(:)`. |
 | `gpxc(-1:nx+1)` | `grid_state%gpxc(:)` | Covered in `lcm_set_grid`. |
 | `gpyc(-1:ny+1)` | `grid_state%gpyc(:)` | Covered in `lcm_set_grid`. |
-| `gpzc(1:nzm)` | `grid_state%gpzc(:)` | Covered from host `z_center(:)`. |
+| `gpzc(1:nzm)` | `grid_state%gpzc(:)` | Covered from host `zf(:)`. |
 | `x1u/x2u`, `y1u/y2u`, etc. | `grid_state%x1u`, `grid_state%x2u`, etc. | Covered as derived halo/field bounds. |
 
 The audit does not identify additional grid-helper state that must be

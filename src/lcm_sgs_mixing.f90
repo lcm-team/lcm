@@ -95,7 +95,7 @@ contains
       +temperature_tendency(i,j,k)*dt
     cell_particles(i,j,k)%particles(n)%qv=cell_particles(i,j,k)%particles(n)%qv+vapor_tendency(i,j,k)*dt
    enddo
-   stream=parallel_state%parallel%rank+1
+   stream=parallel_state%global%rank+1
    do n=27,2,-1
     m=min(n,max(1,int(lcm_random_uniform(stream)*n)+1))
     tmp=origin_permutation(n)

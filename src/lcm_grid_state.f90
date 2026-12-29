@@ -170,8 +170,8 @@ contains
       allocate(grid_state%gpzs(grid_state%grid%nz+1))
       allocate(grid_state%dV(grid_state%grid%nz))
 
-      grid_state%gpzc = real(grid_state%grid%z_center)
-      grid_state%gpzs = real(grid_state%grid%z_face)
+      grid_state%gpzc = real(grid_state%grid%zf)
+      grid_state%gpzs = real(grid_state%grid%zh)
       grid_state%dV = real(grid_state%grid%dx * grid_state%grid%dy * grid_state%grid%dz)
 
       do i = 0, grid_state%grid%nx_local + 1
@@ -189,10 +189,8 @@ contains
 
       grid_state%xwidth = real(grid_state%grid%nx_global) * real(grid_state%grid%dx)
       grid_state%ywidth = real(grid_state%grid%ny_global) * real(grid_state%grid%dy)
-      grid_state%zbottom = grid_state%grid%z_face(1) + &
-                           lcm_vertical_boundary_inset
-      grid_state%ztop = grid_state%grid%z_face(grid_state%grid%nz + 1) - &
-                        lcm_vertical_boundary_inset
+      grid_state%zbottom = grid_state%grid%zh(1) + lcm_vertical_boundary_inset
+      grid_state%ztop = grid_state%grid%zh(grid_state%grid%nz + 1) - lcm_vertical_boundary_inset
    end subroutine initialize_geometry
 
 end module lcm_grid_state

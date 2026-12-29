@@ -1,8 +1,10 @@
 !> Public advance facade for host-driven LCM advancement.
 module lcm_advance_mod
    use iso_fortran_env, only: real64
-   use lcm_coupling, only: lcm_couple_from_host
+   use mpi_f08, only: MPI_Wtime, MPI_Barrier
+
    use lcm_config_state, only: config_is_set, config_state
+   use lcm_coupling, only: lcm_couple_from_host
    use lcm_diffusional_growth, only: lcm_apply_diffusional_growth
    use lcm_grid_state, only: grid_state
    use lcm_exchange_directions, only: lcm_exchange_x_phase, &
@@ -16,6 +18,9 @@ module lcm_advance_mod
                                  lcm_refine_particle_velocities, &
                                  lcm_update_particle_positions
    use lcm_particle_source, only: lcm_apply_particle_sources
+   use lcm_types, only: lcm_output_t
+   use lcm_output, only: lcm_write_global_3d_fields
+   use lcm_test_patterns, only: lcm_set_qv_test_pattern
 
    use lcm_sgs_mixing, only: lcm_apply_sgs_mixing,lcm_validate_lem_environment
    implicit none
@@ -26,22 +31,25 @@ module lcm_advance_mod
 
    integer, save :: current_lcm_step = 0
    logical, save :: current_lcm_step_is_initialized = .false.
+   real(real64), save :: time_since_last_output_3d
 
 contains
 
-   subroutine lcm_advance(time_step)
+   subroutine lcm_advance(time_step, time_elapsed)
       real(real64), intent(in) :: time_step
+      real(real64), intent(in) :: time_elapsed     ! elapsed time in s since the host model start
 
       call validate_step_state(time_step)
       if(config_state%switch_lem_micro.and.config_state%switch_ice)error stop 'LEM SGS supports warm liquid only'
       if(config_state%switch_lem_micro)call lcm_validate_lem_environment()
       call initialize_lcm_step_counter()
-      call run_lcm_advance_sequence(time_step)
+      call run_lcm_advance_sequence(time_step, time_elapsed)
       current_lcm_step = current_lcm_step + 1
    end subroutine lcm_advance
 
-   subroutine run_lcm_advance_sequence(time_step)
+   subroutine run_lcm_advance_sequence(time_step, time_elapsed)
       real(real64), intent(in) :: time_step
+      real(real64), intent(in) :: time_elapsed
 
       call lcm_couple_from_host()
       call advance_lcm_particles(time_step)
@@ -51,6 +59,7 @@ contains
       call lcm_apply_particle_sources(time_step, current_lcm_step)
       if(config_state%switch_lem_micro)call lcm_apply_sgs_mixing(time_step)
       call apply_lcm_microphysics(time_step)
+      call output_lcm_fields(time_step, time_elapsed)
    end subroutine run_lcm_advance_sequence
 
    subroutine initialize_lcm_step_counter()
@@ -101,6 +110,59 @@ contains
 
       call lcm_apply_diffusional_growth(time_step, current_lcm_step)
    end subroutine apply_lcm_microphysics
+
+   subroutine output_lcm_fields(time_step, time_elapsed)
+      real(real64), intent(in) :: time_step
+      real(real64), intent(in) :: time_elapsed
+      real(real64)             :: start_time, end_time
+      real(real64)             :: time_eps = 1.0e-3
+      type(lcm_output_t)       :: config_out3d
+      character(4)             :: outspeed
+
+      !> test if 3d-output fast timestep reached
+      if (config_state%out3d_fast%switch) then
+         if (time_elapsed + time_eps > config_state%out3d_fast%dt) then
+            if ( mod(time_elapsed + time_eps, config_state%out3d_fast%dt) < time_step ) then
+               config_out3d = config_state%out3d_fast
+               outspeed = 'fast'
+               !call lcm_set_qv_test_pattern('smiley')
+
+               call MPI_Barrier(parallel_state%global%communicator)
+               start_time = MPI_Wtime()
+
+               call lcm_write_global_3d_fields(config_out3d, outspeed, time_elapsed)
+
+               call MPI_Barrier(parallel_state%global%communicator)
+               end_time = MPI_Wtime()
+               if (parallel_state%global%rank == 0) then
+                  print *, 'finished writing fast global 3d fields in', end_time - start_time, 's'
+               endif
+            endif
+         endif
+      endif
+
+      !> test if 3d-output slow timestep reached
+      if (config_state%out3d_slow%switch) then
+         if (time_elapsed + time_eps > config_state%out3d_slow%dt) then
+            if ( mod(time_elapsed + time_eps, config_state%out3d_slow%dt) < time_step ) then
+               config_out3d = config_state%out3d_slow
+               outspeed = 'slow'
+               !call lcm_set_qv_test_pattern('smiley')
+
+               call MPI_Barrier(parallel_state%global%communicator)
+               start_time = MPI_Wtime()
+
+               call lcm_write_global_3d_fields(config_out3d, outspeed, time_elapsed)
+
+               call MPI_Barrier(parallel_state%global%communicator)
+               end_time = MPI_Wtime()
+               if (parallel_state%global%rank == 0) then
+                  print *, 'finished writing slow global 3d fields in', end_time - start_time, 's'
+               endif
+            endif
+         endif
+      endif
+   end subroutine output_lcm_fields
 
    subroutine exchange_lcm_particles()
       ! Migration preparation has already completed local moves and populated

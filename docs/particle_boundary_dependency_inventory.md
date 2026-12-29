@@ -44,7 +44,7 @@ step moves it, if necessary.
 | --- | --- | --- |
 | `particle(:)`, `n_particles`, `particle_temp`, `n_particles_alloc` | Flat storage and compaction after deletion or reinjection. | Replace with `cell_particles(:,:,:)` and `lcm_remove_particle`; no flat-array rewrite or allocation counter. |
 | `particle%var(iZ)`, `ztop`, `zbottom` | Test and mirror vertical position. | `lcm_particle_t%z`, `grid_state%ztop`, and `grid_state%zbottom`. Already available. |
-| `boundary_distance` | SAM uses a 0.001 m inset when deriving limits. | Already represented by `grid_state%zbottom = z_face(1)+0.001` and `grid_state%ztop = z_face(nz+1)-0.001`. Keep the policy centralized in grid setup. |
+| `boundary_distance` | SAM uses a 0.001 m inset when deriving limits. | Already represented by `grid_state%zbottom = zh(1)+0.001` and `grid_state%ztop = zh(nz+1)-0.001`. Keep the policy centralized in grid setup. |
 | `get_r_particle`, `particle%var(iM)`, `particle%ivar(iA)`, `rho_liq` | Determine whether a particle is larger than 1 micrometre at the bottom. | `lcm_particle_radius` uses named fields and preserves SAM's volume approximation. |
 | `particle%var(iWsgs)` | On reflection, force subgrid vertical velocity away from the wall. | `lcm_particle_t%w_sgs`; required if reflection is included. The resolved `w` is not changed by SAM. |
 | `np_deleted` | Number of particles removed in the call. | `boundary_diagnostics%deleted_particle_count`, reset for each boundary call. |
@@ -182,15 +182,15 @@ occurs before or after MPI exchange and local ownership assignment.
 
 ## Vertical-grid boundary contract
 
-`lcm_grid_t%z_face(:)` is the authoritative host-provided vertical geometry.
+`lcm_grid_t%zh(:)` is the authoritative host-provided vertical geometry.
 For `nz` local vertical cells, the physical domain is bounded by
-`z_face(1)` and `z_face(nz + 1)`; vertical MPI decomposition is not assumed.
+`zh(1)` and `zh(nz + 1)`; vertical MPI decomposition is not assumed.
 When `lcm_set_grid` initializes `grid_state`, it derives the particle-boundary
 limits directly from those `real64` endpoints:
 
 ```fortran
-zbottom = z_face(1)      + lcm_vertical_boundary_inset
-ztop    = z_face(nz + 1) - lcm_vertical_boundary_inset
+zbottom = zh(1)      + lcm_vertical_boundary_inset
+ztop    = zh(nz + 1) - lcm_vertical_boundary_inset
 ```
 
 `lcm_vertical_boundary_inset` is the named standalone equivalent of SAM-LCM's

@@ -171,7 +171,7 @@ contains
       y_n = source_upper_bound_position(ny_n, grid_state%grid%dy)
 
       if (nz_b >= 1 .and. nz_b <= grid_state%grid%nz + 1) then
-         z_b = grid_state%grid%z_face(nz_b)
+         z_b = grid_state%grid%zh(nz_b)
       else
          z_b = 0.0_real64
       endif
@@ -202,8 +202,8 @@ contains
       if (nz_t <= 0) then
          position = 0.0_real64
       else
-         position = grid_state%grid%z_face(nz_t + 1) - &
-                    max(1.0_real64, abs(grid_state%grid%z_face(nz_t + 1))) * &
+         position = grid_state%grid%zh(nz_t + 1) - &
+                    max(1.0_real64, abs(grid_state%grid%zh(nz_t + 1))) * &
                     epsilon(1.0_real64)
       endif
    end function source_vertical_upper_bound
@@ -423,11 +423,11 @@ contains
       nx_e = int(x_e / grid_state%grid%dx) + 1
       ny_s = int(y_s / grid_state%grid%dy) + 1
       ny_n = int(y_n / grid_state%grid%dy) + 1
-      nz_b = search_sorted_z_face(z_b)
-      nz_t = search_sorted_z_face(z_t)
+      nz_b = search_sorted_zh(z_b)
+      nz_t = search_sorted_zh(z_t)
    end subroutine source_indices_from_positions
 
-   integer function search_sorted_z_face(z) result(index)
+   integer function search_sorted_zh(z) result(index)
       real(real64), intent(in) :: z
 
       integer :: finish
@@ -441,7 +441,7 @@ contains
       mid = (start + finish) / 2
 
       do while (range > 1)
-         if (z > grid_state%grid%z_face(mid)) then
+         if (z > grid_state%grid%zh(mid)) then
             start = mid
          else
             finish = mid
@@ -451,7 +451,7 @@ contains
       enddo
 
       index = start
-   end function search_sorted_z_face
+   end function search_sorted_zh
 
    subroutine add_source_particles_for_cell(i, j, k, i_mode, p_source, &
                                             time_step, source_kind)
@@ -652,7 +652,7 @@ contains
       particle%aerosol_portions = 0.0_real64
       particle%aerosol_portions(1) = 1.0_real64
       particle%temperature = fields%tabs_LCM%values(i,j,k) + &
-         gravity / specific_heat_dry_air * grid_state%grid%z_center(k)
+         gravity / specific_heat_dry_air * grid_state%grid%zf(k)
       particle%qv = fields%qv_LCM%values(i,j,k)
       particle%eta = fields%qv_LCM%values(i,j,k) - &
                      qsatw(fields%tabs_LCM%values(i,j,k), &
